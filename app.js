@@ -61,8 +61,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     const data = JSON.parse(message.toString());
                     // Ignore our own messages
                     if (data.sender !== myClientId) {
-                        addToHistory(data.payload, 'received');
-                        writeToClipboard(data.payload);
+                        // If it's a ping from a partner joining the room, update the Host UI!
+                        if (data.type === 'ping') {
+                            updateStatus('Partner Joined!', true);
+                            connectionPanel.classList.add('hidden');
+                            clipboardPanel.classList.remove('hidden');
+                            return;
+                        }
+
+                        // Otherwise it's clipboard text
+                        if (data.payload) {
+                            addToHistory(data.payload, 'received');
+                            writeToClipboard(data.payload);
+                        }
                     }
                 } catch (e) {
                     console.error('Failed to parse message', e);
