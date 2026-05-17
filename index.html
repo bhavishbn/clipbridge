@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clipbridge - Seamless P2P Clipboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <!-- QR Code Generator CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- PeerJS for WebRTC P2P connection -->
+    <script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+</head>
+<body>
+    <div class="background-blobs">
+        <div class="blob blob-1"></div>
+        <div class="blob blob-2"></div>
+    </div>
+
+    <main class="container glass-panel">
+        <header>
+            <h1>Clipbridge <span class="badge">P2P</span></h1>
+            <p>Seamlessly sync your clipboard between devices.</p>
+        </header>
+
+        <section class="connection-panel" id="connectionPanel">
+            <div class="status-indicator">
+                <div class="pulse-dot" id="statusDot"></div>
+                <span id="statusText">Initializing...</span>
+            </div>
+
+            <div class="pairing-container">
+                <div class="host-section">
+                    <h3>Your Device ID</h3>
+                    <div class="device-id-box">
+                        <code id="myPeerId">Loading...</code>
+                        <button id="copyIdBtn" class="icon-btn" title="Copy ID">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                        </button>
+                    </div>
+                    <div id="qrcode" class="qr-container"></div>
+                    <p class="hint">Scan on mobile to connect</p>
+                </div>
+
+                <div class="divider">OR</div>
+
+                <div class="connect-section">
+                    <h3>Connect to Device</h3>
+                    <div class="input-group">
+                        <input type="text" id="targetPeerId" placeholder="Enter remote Device ID">
+                        <button id="connectBtn" class="primary-btn">Connect</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="clipboard-panel hidden" id="clipboardPanel">
+            <div class="panel-header">
+                <h2>Clipboard History</h2>
+                <div class="controls">
+                    <button id="syncBtn" class="secondary-btn">Push Current Clipboard</button>
+                    <button id="disconnectBtn" class="danger-btn">Disconnect</button>
+                </div>
+            </div>
+            <div class="history-stack" id="historyStack">
+                <!-- Items will be injected here via JS -->
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
