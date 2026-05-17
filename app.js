@@ -28,7 +28,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const randomId = Math.random().toString(36).substring(2, 7).toUpperCase();
         
         peer = new Peer(`clipbridge-${randomId}`, {
-            debug: 2
+            debug: 2,
+            config: {
+                'iceServers': [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    { urls: 'stun:stun2.l.google.com:19302' }
+                ]
+            }
         });
 
         peer.on('open', (id) => {
@@ -86,21 +93,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Setup Data Connection Handlers
     function setupConnectionHandlers() {
-        conn.on('open', () => {
+        const onOpen = () => {
             updateStatus('Connected', true);
-            
-            // Switch UI
             connectionPanel.classList.add('hidden');
             clipboardPanel.classList.remove('hidden');
-            
-            // Sync initial state if needed
-        });
+        };
+
+        if (conn.open) {
+            onOpen();
+        } else {
+            conn.on('open', onOpen);
+        }
 
         conn.on('data', (data) => {
             if (data.type === 'text') {
                 addToHistory(data.payload, 'received');
                 writeToClipboard(data.payload);
             }
+        });
+
+        conn.on('error', (err) => {
+            console.error('Connection error:', err);
+            updateStatus(`Error: ${err.message || 'Connection failed'}`, false);
+            alert(`Connection error: ${err.message || 'Failed to connect peer'}`);
         });
 
         conn.on('close', () => {
