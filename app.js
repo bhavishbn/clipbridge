@@ -17,111 +17,121 @@ document.addEventListener('DOMContentLoaded', () => {
     const disconnectBtn = document.getElementById('disconnectBtn');
 
     // State
-    let peer = null;
-    let conn = null;
+    const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    let client = null;
+    let myDeviceId = '';
+    let activeTopic = '';
     let history = [];
     const MAX_HISTORY = 7;
 
-    // Initialize PeerJS
-    function initPeer() {
-        // Create a random 5-character alphanumeric ID for simplicity
-        const randomId = Math.random().toString(36).substring(2, 7).toUpperCase();
+    // We need a unique client ID so we don't process our own messages
+    const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
+
+    function initNetwork() {
+        updateStatus('Connecting to Cloud Relay...', false);
         
-        peer = new Peer(`clipbridge-${randomId}`, {
-            debug: 2,
-            config: {
-                'iceServers': [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' },
-                    { urls: 'stun:stun2.l.google.com:19302' }
-                ]
-            }
+        // Generate a 5-character room code
+        myDeviceId = Math.random().toString(36).substring(2, 7).toUpperCase();
+        
+        client = mqtt.connect(BROKER_URL, {
+            clientId: myClientId,
+            clean: true,
+            connectTimeout: 4000,
+            reconnectPeriod: 1000,
         });
 
-        peer.on('open', (id) => {
-            myPeerIdEl.textContent = id;
-            updateStatus('Waiting for connection...', false);
+        client.on('connect', () => {
+            console.log('Connected to MQTT broker');
             
-            // Generate QR Code containing the full URL with ID
-            const connectUrl = `${window.location.origin}${window.location.pathname}?connect=${id}`;
-            qrcodeContainer.innerHTML = '';
-            new QRCode(qrcodeContainer, {
-                text: connectUrl,
-                width: 128,
-                height: 128,
-                colorDark: "#0f172a",
-                colorLight: "#ffffff",
-                correctLevel: QRCode.CorrectLevel.L
+            // As the host, subscribe to our own room
+            activeTopic = `clipbridge/room_${myDeviceId}`;
+            client.subscribe(activeTopic, (err) => {
+                if (!err) {
+                    setupHostUI();
+                } else {
+                    console.error('Failed to subscribe to own topic');
+                    updateStatus('Error connecting to room', false);
+                }
             });
+        });
 
-            // Check if we were launched from a QR code scan
-            const urlParams = new URLSearchParams(window.location.search);
-            if (urlParams.has('connect')) {
-                const targetId = urlParams.get('connect');
-                targetPeerIdInput.value = targetId;
-                // Auto connect
-                setTimeout(() => connectBtn.click(), 500);
+        client.on('message', (topic, message) => {
+            if (topic === activeTopic) {
+                try {
+                    const data = JSON.parse(message.toString());
+                    // Ignore our own messages
+                    if (data.sender !== myClientId) {
+                        addToHistory(data.payload, 'received');
+                        writeToClipboard(data.payload);
+                    }
+                } catch (e) {
+                    console.error('Failed to parse message', e);
+                }
             }
         });
 
-        // Handle incoming connection
-        peer.on('connection', (connection) => {
-            if (conn && conn.open) {
-                // Reject if already connected
-                connection.close();
-                return;
-            }
-            conn = connection;
-            setupConnectionHandlers();
+        client.on('error', (err) => {
+            console.error('MQTT error:', err);
+            updateStatus('Connection Error', false);
         });
 
-        peer.on('error', (err) => {
-            console.error('Peer error:', err);
-            updateStatus(`Error: ${err.type}`, false);
+        client.on('offline', () => {
+            updateStatus('Offline - Reconnecting...', false);
         });
     }
 
-    // Connect to another peer
+    function setupHostUI() {
+        myPeerIdEl.textContent = myDeviceId;
+        updateStatus('Waiting for partner...', true);
+        
+        // Generate QR Code containing the full URL with ID
+        const connectUrl = `${window.location.origin}${window.location.pathname}?connect=${myDeviceId}`;
+        qrcodeContainer.innerHTML = '';
+        new QRCode(qrcodeContainer, {
+            text: connectUrl,
+            width: 128,
+            height: 128,
+            colorDark: "#0f172a",
+            colorLight: "#ffffff",
+            correctLevel: QRCode.CorrectLevel.L
+        });
+
+        // Check if we were launched from a QR code scan
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.has('connect')) {
+            const targetId = urlParams.get('connect');
+            targetPeerIdInput.value = targetId;
+            // Auto connect
+            setTimeout(() => connectBtn.click(), 500);
+        }
+    }
+
+    // Connect to another peer's room
     connectBtn.addEventListener('click', () => {
-        const targetId = targetPeerIdInput.value.trim();
+        const targetId = targetPeerIdInput.value.trim().toUpperCase();
         if (!targetId) return;
 
-        updateStatus('Connecting...', false);
-        conn = peer.connect(targetId);
-        setupConnectionHandlers();
-    });
-
-    // Setup Data Connection Handlers
-    function setupConnectionHandlers() {
-        const onOpen = () => {
-            updateStatus('Connected', true);
-            connectionPanel.classList.add('hidden');
-            clipboardPanel.classList.remove('hidden');
-        };
-
-        if (conn.open) {
-            onOpen();
-        } else {
-            conn.on('open', onOpen);
-        }
-
-        conn.on('data', (data) => {
-            if (data.type === 'text') {
-                addToHistory(data.payload, 'received');
-                writeToClipboard(data.payload);
+        updateStatus('Joining Room...', false);
+        
+        // Unsubscribe from our old room, subscribe to the target room
+        client.unsubscribe(activeTopic);
+        activeTopic = `clipbridge/room_${targetId}`;
+        
+        client.subscribe(activeTopic, (err) => {
+            if (!err) {
+                updateStatus('Connected & Linked!', true);
+                // Switch UI
+                connectionPanel.classList.add('hidden');
+                clipboardPanel.classList.remove('hidden');
+                
+                // Send a tiny ping so the other side knows we joined (optional, but good for UI)
+                client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'ping' }));
+            } else {
+                alert("Failed to join that room. Please try again.");
+                updateStatus('Failed to join', false);
             }
         });
-
-        conn.on('error', (err) => {
-            console.error('Connection error:', err);
-            updateStatus(`Error: ${err.message || 'Connection failed'}`, false);
-            alert(`Connection error: ${err.message || 'Failed to connect peer'}`);
-        });
-
-        conn.on('close', () => {
-            resetConnection();
-        });
-    }
+    });
 
     // Copy ID button
     copyIdBtn.addEventListener('click', () => {
@@ -144,25 +154,24 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function resetConnection() {
-        conn = null;
-        updateStatus('Waiting for connection...', false);
+    disconnectBtn.addEventListener('click', () => {
+        // Switch back to our own room
+        client.unsubscribe(activeTopic);
+        activeTopic = `clipbridge/room_${myDeviceId}`;
+        client.subscribe(activeTopic);
+        
         connectionPanel.classList.remove('hidden');
         clipboardPanel.classList.add('hidden');
+        updateStatus('Waiting for partner...', true);
         history = [];
         renderHistory();
-    }
-
-    disconnectBtn.addEventListener('click', () => {
-        if (conn) {
-            conn.close();
-        }
-        resetConnection();
+        
+        // Clear the URL parameter so it doesn't auto-connect on refresh
+        window.history.replaceState({}, document.title, window.location.pathname);
     });
 
     // Clipboard Logic
     
-    // 1. Manual push button
     syncBtn.addEventListener('click', async () => {
         try {
             const text = await navigator.clipboard.readText();
@@ -174,16 +183,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } catch (err) {
             console.error('Failed to read clipboard contents: ', err);
-            alert("Could not read clipboard. The browser may block this without a secure context, or permission was denied.");
+            alert("Could not read clipboard. The browser may block this without user permission.");
         }
     });
 
-    // 2. Listen to natural copy events
     document.addEventListener('copy', () => {
-        // Give the OS a moment to update the clipboard, then read and send
         setTimeout(async () => {
             try {
-                if (conn && conn.open) {
+                if (activeTopic && clipboardPanel.classList.contains('hidden') === false) {
                     const text = await navigator.clipboard.readText();
                     if (text && (history.length === 0 || history[0].text !== text)) {
                         sendClipboardData(text);
@@ -197,37 +204,38 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     function sendClipboardData(text) {
-        if (conn && conn.open) {
-            conn.send({ type: 'text', payload: text });
+        if (client && client.connected && activeTopic) {
+            const payload = JSON.stringify({
+                sender: myClientId,
+                type: 'text',
+                payload: text
+            });
+            client.publish(activeTopic, payload);
         }
     }
 
     async function writeToClipboard(text) {
         try {
             await navigator.clipboard.writeText(text);
-            console.log('Successfully wrote to clipboard');
         } catch (err) {
             console.error('Failed to write to clipboard:', err);
-            // Some browsers require the document to be focused to write to clipboard
         }
     }
 
     // History Stack Logic
     function addToHistory(text, direction) {
-        // Don't add duplicate of most recent
         if (history.length > 0 && history[0].text === text) return;
 
         const item = {
             text: text,
-            direction: direction, // 'sent' or 'received'
+            direction: direction,
             timestamp: new Date()
         };
 
-        history.unshift(item); // Add to beginning
+        history.unshift(item);
         if (history.length > MAX_HISTORY) {
-            history.pop(); // Remove oldest
+            history.pop();
         }
-
         renderHistory();
     }
 
@@ -262,14 +270,11 @@ document.addEventListener('DOMContentLoaded', () => {
             historyStack.appendChild(el);
         });
 
-        // Add event listeners to history copy buttons
         document.querySelectorAll('.copy-item-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const index = e.currentTarget.getAttribute('data-index');
-                const textToCopy = history[index].text;
-                writeToClipboard(textToCopy);
+                writeToClipboard(history[index].text);
                 
-                // Visual feedback
                 const svg = e.currentTarget.querySelector('svg');
                 svg.innerHTML = '<polyline points="20 6 9 17 4 12"></polyline>';
                 svg.setAttribute('stroke', 'var(--success)');
@@ -291,5 +296,5 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Start
-    initPeer();
+    initNetwork();
 });
