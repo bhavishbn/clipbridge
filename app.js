@@ -362,6 +362,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 1000); // Check every second
     }
 
+    // Check clipboard immediately when tab becomes visible
+    document.addEventListener('visibilitychange', async () => {
+        if (document.visibilityState === 'visible' && isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
+            try {
+                const text = await navigator.clipboard.readText();
+                if (text && text !== lastClipboardContent) {
+                    sendClipboardData(text);
+                    addToHistory(text, 'sent');
+                    lastClipboardContent = text;
+                }
+            } catch (err) {
+                console.warn('Clipboard check on visibility change failed:', err);
+            }
+        }
+    });
+
     function stopClipboardCheck() {
         if (clipboardCheckInterval) {
             clearInterval(clipboardCheckInterval);
