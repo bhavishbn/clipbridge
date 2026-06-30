@@ -27,6 +27,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let partnerConnected = false;
     let heartbeatInterval = null;
     let lastHeartbeat = 0;
+    let clipboardCheckInterval = null;
+    let lastClipboardContent = '';
 
     // We need a unique client ID so we don't process our own messages
     const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
@@ -75,6 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             updateStatus('Partner Connected!', true);
                             connectionPanel.classList.add('hidden');
                             clipboardPanel.classList.remove('hidden');
+                            startClipboardCheck();
                             // Send pong back
                             sendHeartbeat('pong');
                             return;
@@ -122,6 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
             partnerConnected = false;
             updateStatus('Offline - Reconnecting...', false);
             stopHeartbeat();
+            stopClipboardCheck();
         });
 
         client.on('reconnect', () => {
@@ -189,6 +193,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 connectionPanel.classList.add('hidden');
                 clipboardPanel.classList.remove('hidden');
                 startHeartbeat();
+                startClipboardCheck();
                 
                 // Send a ping so the other side knows we joined
                 sendHeartbeat('ping');
@@ -231,6 +236,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         
         stopHeartbeat();
+        stopClipboardCheck();
         partnerConnected = false;
         
         // Switch back to our own room
@@ -328,6 +334,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (text && (history.length === 0 || history[0].text !== text)) {
                         sendClipboardData(text);
                         addToHistory(text, 'sent');
+                        lastClipboardContent = text;
                     }
                 }
             } catch (err) {
@@ -335,6 +342,32 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }, 100);
     });
+
+    // Periodic clipboard check (for copies from other apps)
+    function startClipboardCheck() {
+        stopClipboardCheck();
+        clipboardCheckInterval = setInterval(async () => {
+            if (isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
+                try {
+                    const text = await navigator.clipboard.readText();
+                    if (text && text !== lastClipboardContent) {
+                        sendClipboardData(text);
+                        addToHistory(text, 'sent');
+                        lastClipboardContent = text;
+                    }
+                } catch (err) {
+                    console.warn('Clipboard check failed:', err);
+                }
+            }
+        }, 1000); // Check every second
+    }
+
+    function stopClipboardCheck() {
+        if (clipboardCheckInterval) {
+            clearInterval(clipboardCheckInterval);
+            clipboardCheckInterval = null;
+        }
+    }
 
     function sendClipboardData(text) {
         if (isConnected && partnerConnected && activeTopic) {
