@@ -437,14 +437,37 @@ document.addEventListener('DOMContentLoaded', () => {
             el.className = 'history-item';
             
             const timeStr = item.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            const dirIcon = item.direction === 'sent' 
-                ? '<span style="color: var(--primary);">↑ Sent</span>' 
+            const dirIcon = item.direction === 'sent'
+                ? '<span style="color: var(--primary);">↑ Sent</span>'
                 : '<span style="color: var(--success);">↓ Received</span>';
+
+            const lines = item.text.split('\n');
+            const lineCount = lines.length;
+            const isLong = lineCount > 3 || item.text.length > 200;
+            const isMultiline = lineCount > 1;
+
+            // Create display text (truncated if long)
+            let displayText = escapeHtml(item.text);
+            let showExpandBtn = false;
+
+            if (isLong) {
+                const previewLines = lines.slice(0, 2).join('\n');
+                displayText = escapeHtml(previewLines);
+                if (item.text.length > 200) {
+                    displayText = displayText.substring(0, 200) + '...';
+                }
+                showExpandBtn = true;
+            }
+
+            const lineCountBadge = isMultiline 
+                ? `<span class="line-count-badge">${lineCount} lines</span>` 
+                : '';
 
             el.innerHTML = `
                 <div class="history-content">
-                    <div style="font-weight: 500; color: var(--text-main); margin-bottom: 4px;">${escapeHtml(item.text)}</div>
-                    <div class="history-time">${dirIcon} • ${timeStr}</div>
+                    <div class="history-text ${showExpandBtn ? 'truncated' : ''}" data-full-text="${escapeHtml(item.text)}">${displayText}</div>
+                    <div class="history-time">${dirIcon} • ${timeStr} ${lineCountBadge}</div>
+                    ${showExpandBtn ? `<button class="expand-btn" data-index="${index}">Show more</button>` : ''}
                 </div>
                 <div class="history-actions">
                     <button class="icon-btn copy-item-btn" title="Copy to clipboard" data-index="${index}">
@@ -459,7 +482,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.addEventListener('click', (e) => {
                 const index = e.currentTarget.getAttribute('data-index');
                 writeToClipboard(history[index].text);
-                
+
                 const svg = e.currentTarget.querySelector('svg');
                 svg.innerHTML = '<polyline points="20 6 9 17 4 12"></polyline>';
                 svg.setAttribute('stroke', 'var(--success)');
@@ -467,6 +490,27 @@ document.addEventListener('DOMContentLoaded', () => {
                     svg.innerHTML = '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>';
                     svg.setAttribute('stroke', 'currentColor');
                 }, 1000);
+            });
+        });
+
+        // Add expand/collapse functionality
+        document.querySelectorAll('.expand-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const index = e.currentTarget.getAttribute('data-index');
+                const textEl = e.currentTarget.parentElement.querySelector('.history-text');
+                const isExpanded = textEl.classList.contains('expanded');
+
+                if (isExpanded) {
+                    textEl.textContent = textEl.textContent.substring(0, 200) + '...';
+                    textEl.classList.remove('expanded');
+                    textEl.classList.add('truncated');
+                    e.currentTarget.textContent = 'Show more';
+                } else {
+                    textEl.textContent = textEl.getAttribute('data-full-text');
+                    textEl.classList.remove('truncated');
+                    textEl.classList.add('expanded');
+                    e.currentTarget.textContent = 'Show less';
+                }
             });
         });
     }
