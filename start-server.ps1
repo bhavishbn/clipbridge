@@ -11,8 +11,20 @@ if (-not $ipAddress) {
 }
 
 $url = "http://$ipAddress`:$port"
-Write-Host "Connect your phone to the same WiFi and scan the QR code on your screen!" -ForegroundColor Yellow
-Write-Host "Or manually navigate to: $url" -ForegroundColor Yellow
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "  Clipbridge Server Started" -ForegroundColor Cyan
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "IMPORTANT: For clipboard sync to work, you need:" -ForegroundColor Yellow
+Write-Host "  1. Both devices on the same WiFi network" -ForegroundColor White
+Write-Host "  2. HTTPS or localhost (browsers block clipboard API on HTTP)" -ForegroundColor White
+Write-Host ""
+Write-Host "For best results, use ngrok or similar to get HTTPS:" -ForegroundColor Yellow
+Write-Host "  ngrok http $port" -ForegroundColor Green
+Write-Host ""
+Write-Host "Local access: $url" -ForegroundColor Green
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host ""
 
 # Auto-open browser on the laptop to the correct IP so the Javascript knows its IP
 Start-Process $url

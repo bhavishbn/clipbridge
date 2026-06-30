@@ -23,6 +23,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let activeTopic = '';
     let history = [];
     const MAX_HISTORY = 7;
+    let isConnected = false;
+    let partnerConnected = false;
+    let heartbeatInterval = null;
+    let lastHeartbeat = 0;
 
     // We need a unique client ID so we don't process our own messages
     const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
@@ -36,18 +40,21 @@ document.addEventListener('DOMContentLoaded', () => {
         client = mqtt.connect(BROKER_URL, {
             clientId: myClientId,
             clean: true,
-            connectTimeout: 4000,
-            reconnectPeriod: 1000,
+            connectTimeout: 10000,
+            reconnectPeriod: 3000,
+            keepalive: 60,
         });
 
         client.on('connect', () => {
             console.log('Connected to MQTT broker');
+            isConnected = true;
             
             // As the host, subscribe to our own room
             activeTopic = `clipbridge/room_${myDeviceId}`;
-            client.subscribe(activeTopic, (err) => {
+            client.subscribe(activeTopic, { qos: 1 }, (err) => {
                 if (!err) {
                     setupHostUI();
+                    startHeartbeat();
                 } else {
                     console.error('Failed to subscribe to own topic');
                     updateStatus('Error connecting to room', false);
@@ -63,9 +70,31 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (data.sender !== myClientId) {
                         // If it's a ping from a partner joining the room, update the Host UI!
                         if (data.type === 'ping') {
-                            updateStatus('Partner Joined!', true);
+                            partnerConnected = true;
+                            lastHeartbeat = Date.now();
+                            updateStatus('Partner Connected!', true);
                             connectionPanel.classList.add('hidden');
                             clipboardPanel.classList.remove('hidden');
+                            // Send pong back
+                            sendHeartbeat('pong');
+                            return;
+                        }
+
+                        // If it's a pong, update partner status
+                        if (data.type === 'pong' || data.type === 'heartbeat') {
+                            partnerConnected = true;
+                            lastHeartbeat = Date.now();
+                            if (data.type === 'heartbeat') {
+                                sendHeartbeat('heartbeat');
+                            }
+                            return;
+                        }
+
+                        // If it's a disconnect notification
+                        if (data.type === 'disconnect') {
+                            partnerConnected = false;
+                            updateStatus('Partner Disconnected', true);
+                            showNotification('Partner has disconnected');
                             return;
                         }
 
@@ -73,6 +102,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (data.payload) {
                             addToHistory(data.payload, 'received');
                             writeToClipboard(data.payload);
+                            showNotification('Received clipboard content');
                         }
                     }
                 } catch (e) {
@@ -83,16 +113,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
         client.on('error', (err) => {
             console.error('MQTT error:', err);
-            updateStatus('Connection Error', false);
+            isConnected = false;
+            updateStatus('Connection Error - Retrying...', false);
         });
 
         client.on('offline', () => {
+            isConnected = false;
+            partnerConnected = false;
             updateStatus('Offline - Reconnecting...', false);
+            stopHeartbeat();
+        });
+
+        client.on('reconnect', () => {
+            updateStatus('Reconnecting...', false);
         });
     }
 
     function setupHostUI() {
         myPeerIdEl.textContent = myDeviceId;
+        partnerConnected = false;
         updateStatus('Waiting for partner...', true);
         
         // Generate QR Code containing the full URL with ID
@@ -120,7 +159,20 @@ document.addEventListener('DOMContentLoaded', () => {
     // Connect to another peer's room
     connectBtn.addEventListener('click', () => {
         const targetId = targetPeerIdInput.value.trim().toUpperCase();
-        if (!targetId) return;
+        if (!targetId) {
+            showNotification('Please enter a Device ID');
+            return;
+        }
+
+        if (targetId === myDeviceId) {
+            showNotification('Cannot connect to your own device');
+            return;
+        }
+
+        if (!isConnected) {
+            showNotification('Not connected to server. Please wait...');
+            return;
+        }
 
         updateStatus('Joining Room...', false);
         
@@ -128,18 +180,25 @@ document.addEventListener('DOMContentLoaded', () => {
         client.unsubscribe(activeTopic);
         activeTopic = `clipbridge/room_${targetId}`;
         
-        client.subscribe(activeTopic, (err) => {
+        client.subscribe(activeTopic, { qos: 1 }, (err) => {
             if (!err) {
+                partnerConnected = true;
+                lastHeartbeat = Date.now();
                 updateStatus('Connected & Linked!', true);
                 // Switch UI
                 connectionPanel.classList.add('hidden');
                 clipboardPanel.classList.remove('hidden');
+                startHeartbeat();
                 
-                // Send a tiny ping so the other side knows we joined (optional, but good for UI)
-                client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'ping' }));
+                // Send a ping so the other side knows we joined
+                sendHeartbeat('ping');
+                showNotification('Connected to partner!');
             } else {
-                alert("Failed to join that room. Please try again.");
+                showNotification('Failed to join room. Please try again.');
                 updateStatus('Failed to join', false);
+                // Re-subscribe to own room
+                activeTopic = `clipbridge/room_${myDeviceId}`;
+                client.subscribe(activeTopic);
             }
         });
     });
@@ -166,10 +225,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     disconnectBtn.addEventListener('click', () => {
+        // Send disconnect notification to partner
+        if (partnerConnected && isConnected) {
+            client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'disconnect' }));
+        }
+        
+        stopHeartbeat();
+        partnerConnected = false;
+        
         // Switch back to our own room
         client.unsubscribe(activeTopic);
         activeTopic = `clipbridge/room_${myDeviceId}`;
-        client.subscribe(activeTopic);
+        client.subscribe(activeTopic, { qos: 1 });
         
         connectionPanel.classList.remove('hidden');
         clipboardPanel.classList.add('hidden');
@@ -179,29 +246,84 @@ document.addEventListener('DOMContentLoaded', () => {
         
         // Clear the URL parameter so it doesn't auto-connect on refresh
         window.history.replaceState({}, document.title, window.location.pathname);
+        showNotification('Disconnected');
     });
+
+    // Heartbeat mechanism to detect partner disconnection
+    function startHeartbeat() {
+        stopHeartbeat();
+        heartbeatInterval = setInterval(() => {
+            if (isConnected && partnerConnected) {
+                // Check if partner is still alive (no heartbeat for 10 seconds)
+                if (Date.now() - lastHeartbeat > 10000) {
+                    partnerConnected = false;
+                    updateStatus('Partner Disconnected', true);
+                    showNotification('Partner has disconnected');
+                } else {
+                    sendHeartbeat('heartbeat');
+                }
+            }
+        }, 5000);
+    }
+
+    function stopHeartbeat() {
+        if (heartbeatInterval) {
+            clearInterval(heartbeatInterval);
+            heartbeatInterval = null;
+        }
+    }
+
+    function sendHeartbeat(type) {
+        if (client && client.connected && activeTopic) {
+            client.publish(activeTopic, JSON.stringify({
+                sender: myClientId,
+                type: type
+            }));
+        }
+    }
+
+    // Notification system
+    function showNotification(message) {
+        // Create notification element
+        const notification = document.createElement('div');
+        notification.className = 'notification';
+        notification.textContent = message;
+        document.body.appendChild(notification);
+        
+        // Remove after 3 seconds
+        setTimeout(() => {
+            notification.classList.add('fade-out');
+            setTimeout(() => notification.remove(), 300);
+        }, 3000);
+    }
 
     // Clipboard Logic
     
     syncBtn.addEventListener('click', async () => {
+        if (!isConnected || !partnerConnected) {
+            showNotification('Not connected to any partner');
+            return;
+        }
+
         try {
             const text = await navigator.clipboard.readText();
             if (text) {
                 sendClipboardData(text);
                 addToHistory(text, 'sent');
+                showNotification('Clipboard synced!');
             } else {
-                alert("Clipboard is empty or contains non-text data.");
+                showNotification('Clipboard is empty');
             }
         } catch (err) {
             console.error('Failed to read clipboard contents: ', err);
-            alert("Could not read clipboard. The browser may block this without user permission.");
+            showNotification('Clipboard access denied. Check browser permissions.');
         }
     });
 
     document.addEventListener('copy', () => {
         setTimeout(async () => {
             try {
-                if (activeTopic && clipboardPanel.classList.contains('hidden') === false) {
+                if (isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
                     const text = await navigator.clipboard.readText();
                     if (text && (history.length === 0 || history[0].text !== text)) {
                         sendClipboardData(text);
@@ -215,13 +337,15 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     function sendClipboardData(text) {
-        if (client && client.connected && activeTopic) {
+        if (isConnected && partnerConnected && activeTopic) {
             const payload = JSON.stringify({
                 sender: myClientId,
                 type: 'text',
                 payload: text
             });
-            client.publish(activeTopic, payload);
+            client.publish(activeTopic, payload, { qos: 1 });
+        } else {
+            showNotification('Not connected to partner');
         }
     }
 
@@ -230,6 +354,7 @@ document.addEventListener('DOMContentLoaded', () => {
             await navigator.clipboard.writeText(text);
         } catch (err) {
             console.error('Failed to write to clipboard:', err);
+            showNotification('Failed to write to clipboard. Check permissions.');
         }
     }
 
