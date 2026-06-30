@@ -434,6 +434,22 @@ button {
     }
 }
 
+/* Sync Hint */
+.sync-hint {
+    background: rgba(139, 92, 246, 0.1);
+    border: 1px solid rgba(139, 92, 246, 0.3);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+}
+
+.sync-hint p {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    margin: 0;
+    text-align: center;
+}
+
 /* Responsive */
 @media (max-width: 600px) {
     .glass-panel {
