@@ -495,6 +495,16 @@ document.addEventListener('DOMContentLoaded', () => {
         return new Blob(byteArrays, { type: mimeType });
     }
 
+    function downloadImage(base64Data, mimeType) {
+        const link = document.createElement('a');
+        link.href = base64Data;
+        link.download = `clipboard-image-${Date.now()}.${mimeType.split('/')[1] || 'png'}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showNotification('Image downloaded!');
+    }
+
     // History Stack Logic
     function addToHistory(content, direction) {
         if (history.length > 0 && history[0].data === content.data) return;
@@ -576,6 +586,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
             }
 
+            const downloadBtnHtml = item.type === 'image'
+                ? `<button class="icon-btn download-item-btn" title="Download image" data-index="${index}">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                   </button>`
+                : '';
+
             el.innerHTML = `
                 <div class="history-content">
                     ${contentHtml}
@@ -585,6 +601,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button class="icon-btn copy-item-btn" title="Copy to clipboard" data-index="${index}">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                     </button>
+                    ${downloadBtnHtml}
                 </div>
             `;
             historyStack.appendChild(el);
@@ -607,6 +624,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     svg.innerHTML = '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>';
                     svg.setAttribute('stroke', 'currentColor');
                 }, 1000);
+            });
+        });
+
+        document.querySelectorAll('.download-item-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const index = e.currentTarget.getAttribute('data-index');
+                const item = history[index];
+                downloadImage(item.data, item.mimeType);
             });
         });
 
