@@ -13,8 +13,6 @@
     <link rel="manifest" href="manifest.json">
     <!-- QR Code Generator CDN -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <!-- MQTT for Cloud Relay Connection -->
-    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 </head>
 <body>
     <div class="background-blobs">
@@ -29,20 +27,6 @@
         </header>
 
         <section class="connection-panel" id="connectionPanel">
-            <div class="connection-mode">
-                <label>Connection Mode:</label>
-                <div class="mode-selector">
-                    <button id="cloudModeBtn" class="mode-btn active">☁️ Cloud (Internet)</button>
-                    <button id="localModeBtn" class="mode-btn">📶 Local (Offline)</button>
-                </div>
-            </div>
-
-            <div id="localConfig" class="local-config hidden">
-                <label>Signaling Server URL:</label>
-                <input type="text" id="signalingServerUrl" placeholder="ws://192.168.1.100:3000" value="ws://localhost:3000">
-                <button id="startLocalBtn" class="primary-btn">Start Local Server</button>
-            </div>
-
             <div class="status-indicator">
                 <div class="pulse-dot" id="statusDot"></div>
                 <span id="statusText">Initializing...</span>

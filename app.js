@@ -17,16 +17,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const disconnectBtn = document.getElementById('disconnectBtn');
 
     // State
-    const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
-    let client = null;
-    let myDeviceId = '';
-    let activeTopic = '';
     let history = [];
     const MAX_HISTORY = 7;
-    let isConnected = false;
     let partnerConnected = false;
-    let heartbeatInterval = null;
-    let lastHeartbeat = 0;
     let clipboardCheckInterval = null;
     let lastClipboardContent = '';
 
@@ -36,10 +29,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let signalingSocket = null;
     let myPeerId = '';
     let targetPeerId = '';
-    let connectionMode = 'cloud'; // 'cloud' or 'local'
-
-    // We need a unique client ID so we don't process our own messages
-    const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
 
     // WebRTC Configuration
     const rtcConfig = {
@@ -49,14 +38,14 @@ document.addEventListener('DOMContentLoaded', () => {
         ]
     };
 
-    function initLocalNetwork(signalingServerUrl) {
-        connectionMode = 'local';
+    function initNetwork(signalingServerUrl) {
         updateStatus('Connecting to local network...', false);
 
         signalingSocket = new WebSocket(signalingServerUrl);
 
         signalingSocket.onopen = () => {
             console.log('Connected to signaling server');
+            updateStatus('Connected to signaling server', true);
         };
 
         signalingSocket.onmessage = async (event) => {
@@ -66,7 +55,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 myPeerId = data.id;
                 myPeerIdEl.textContent = myPeerId;
                 setupHostUI();
-                generateQRCode(signalingServerUrl.replace('ws://', 'http://') + '?peer=' + myPeerId);
+                // Generate QR code with signaling server URL and peer ID
+                const qrData = `${signalingServerUrl.replace('ws://', 'http://')}?peer=${myPeerId}`;
+                generateQRCode(qrData);
             } else if (data.type === 'peers') {
                 console.log('Available peers:', data.peers);
             } else if (data.type === 'signal') {
@@ -90,6 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
         signalingSocket.onerror = (error) => {
             console.error('Signaling server error:', error);
             updateStatus('Failed to connect to signaling server', false);
+            showNotification('Failed to connect. Make sure signaling server is running.');
         };
 
         signalingSocket.onclose = () => {
@@ -97,6 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (partnerConnected) {
                 partnerConnected = false;
                 updateStatus('Connection lost', true);
+                showNotification('Connection lost');
             }
         };
     }
@@ -226,202 +219,48 @@ document.addEventListener('DOMContentLoaded', () => {
         stopClipboardCheck();
     }
 
-    function initNetwork() {
-        connectionMode = 'cloud';
-        updateStatus('Connecting to Cloud Relay...', false);
-
-        // Generate a 5-character room code
-        myDeviceId = Math.random().toString(36).substring(2, 7).toUpperCase();
-
-        client = mqtt.connect(BROKER_URL, {
-            clientId: myClientId,
-            clean: true,
-            connectTimeout: 10000,
-            reconnectPeriod: 3000,
-            keepalive: 60,
-        });
-
-        client.on('connect', () => {
-            console.log('Connected to MQTT broker');
-            isConnected = true;
-            
-            // As the host, subscribe to our own room
-            activeTopic = `clipbridge/room_${myDeviceId}`;
-            client.subscribe(activeTopic, { qos: 1 }, (err) => {
-                if (!err) {
-                    setupHostUI();
-                    startHeartbeat();
-                } else {
-                    console.error('Failed to subscribe to own topic');
-                    updateStatus('Error connecting to room', false);
-                }
-            });
-        });
-
-        client.on('message', (topic, message) => {
-            if (topic === activeTopic) {
-                try {
-                    const data = JSON.parse(message.toString());
-                    // Ignore our own messages
-                    if (data.sender !== myClientId) {
-                        // If it's a ping from a partner joining the room, update the Host UI!
-                        if (data.type === 'ping') {
-                            partnerConnected = true;
-                            lastHeartbeat = Date.now();
-                            updateStatus('Partner Connected!', true);
-                            connectionPanel.classList.add('hidden');
-                            clipboardPanel.classList.remove('hidden');
-                            startClipboardCheck();
-                            // Send pong back
-                            sendHeartbeat('pong');
-                            return;
-                        }
-
-                        // If it's a pong, update partner status
-                        if (data.type === 'pong' || data.type === 'heartbeat') {
-                            partnerConnected = true;
-                            lastHeartbeat = Date.now();
-                            if (data.type === 'heartbeat') {
-                                sendHeartbeat('heartbeat');
-                            }
-                            return;
-                        }
-
-                        // If it's a disconnect notification
-                        if (data.type === 'disconnect') {
-                            partnerConnected = false;
-                            updateStatus('Partner Disconnected', true);
-                            showNotification('Partner has disconnected');
-                            return;
-                        }
-
-                        // Otherwise it's clipboard content (text, image, or file)
-                        if (data.payload) {
-                            const content = {
-                                type: data.type || 'text',
-                                data: data.payload,
-                                mimeType: data.mimeType || null
-                            };
-                            addToHistory(content, 'received');
-                            writeToClipboard(content);
-                            showNotification(`Received ${content.type}`);
-                        }
-                    }
-                } catch (e) {
-                    console.error('Failed to parse message', e);
-                }
-            }
-        });
-
-        client.on('error', (err) => {
-            console.error('MQTT error:', err);
-            isConnected = false;
-            updateStatus('Connection Error - Retrying...', false);
-        });
-
-        client.on('offline', () => {
-            isConnected = false;
-            partnerConnected = false;
-            updateStatus('Offline - Reconnecting...', false);
-            stopHeartbeat();
-            stopClipboardCheck();
-        });
-
-        client.on('reconnect', () => {
-            updateStatus('Reconnecting...', false);
-        });
-    }
-
     function setupHostUI() {
-        myPeerIdEl.textContent = myDeviceId;
         partnerConnected = false;
         updateStatus('Waiting for partner...', true);
-        
-        // Generate QR Code containing the full URL with ID
-        const connectUrl = `${window.location.origin}${window.location.pathname}?connect=${myDeviceId}`;
+    }
+
+    function generateQRCode(data) {
         qrcodeContainer.innerHTML = '';
         new QRCode(qrcodeContainer, {
-            text: connectUrl,
+            text: data,
             width: 128,
             height: 128,
             colorDark: "#0f172a",
             colorLight: "#ffffff",
             correctLevel: QRCode.CorrectLevel.L
         });
-
-        // Check if we were launched from a QR code scan
-        const urlParams = new URLSearchParams(window.location.search);
-        if (urlParams.has('connect')) {
-            const targetId = urlParams.get('connect');
-            targetPeerIdInput.value = targetId;
-            // Auto connect
-            setTimeout(() => connectBtn.click(), 500);
-        }
     }
 
-    // Connect to another peer's room
+    // Connect to peer
     connectBtn.addEventListener('click', () => {
-        const targetId = targetPeerIdInput.value.trim().toUpperCase();
+        const targetId = targetPeerIdInput.value.trim();
         if (!targetId) {
             showNotification('Please enter a Device ID');
             return;
         }
 
-        if (connectionMode === 'cloud') {
-            if (targetId === myDeviceId) {
-                showNotification('Cannot connect to your own device');
-                return;
-            }
-
-            if (!isConnected) {
-                showNotification('Not connected to server. Please wait...');
-                return;
-            }
-
-            updateStatus('Joining Room...', false);
-
-            // Unsubscribe from our old room, subscribe to the target room
-            client.unsubscribe(activeTopic);
-            activeTopic = `clipbridge/room_${targetId}`;
-
-            client.subscribe(activeTopic, { qos: 1 }, (err) => {
-                if (!err) {
-                    partnerConnected = true;
-                    lastHeartbeat = Date.now();
-                    updateStatus('Connected & Linked!', true);
-                    // Switch UI
-                    connectionPanel.classList.add('hidden');
-                    clipboardPanel.classList.remove('hidden');
-                    startHeartbeat();
-                    startClipboardCheck();
-
-                    // Send a ping so the other side knows we joined
-                    sendHeartbeat('ping');
-                    showNotification('Connected to partner!');
-                } else {
-                    updateStatus('Failed to connect', false);
-                    showNotification('Could not connect to partner device');
-                }
-            });
-        } else {
-            // Local WebRTC mode
-            if (!signalingSocket || signalingSocket.readyState !== WebSocket.OPEN) {
-                showNotification('Not connected to signaling server');
-                return;
-            }
-            if (targetId === myPeerId) {
-                showNotification('Cannot connect to your own device');
-                return;
-            }
-            connectToPeer(targetId);
-            updateStatus('Connecting to peer...', false);
+        if (!signalingSocket || signalingSocket.readyState !== WebSocket.OPEN) {
+            showNotification('Not connected to signaling server. Please start the signaling server first.');
+            return;
         }
+
+        if (targetId === myPeerId) {
+            showNotification('Cannot connect to your own device');
+            return;
+        }
+
+        connectToPeer(targetId);
+        updateStatus('Connecting to peer...', false);
     });
 
     // Copy ID button
     copyIdBtn.addEventListener('click', () => {
-        const idToCopy = connectionMode === 'cloud' ? myDeviceId : myPeerId;
-        navigator.clipboard.writeText(idToCopy).then(() => {
+        navigator.clipboard.writeText(myPeerId).then(() => {
             const originalIcon = copyIdBtn.innerHTML;
             copyIdBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
             setTimeout(() => {
@@ -441,25 +280,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     disconnectBtn.addEventListener('click', () => {
-        if (connectionMode === 'cloud') {
-            // Send disconnect notification to partner
-            if (partnerConnected && isConnected) {
-                client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'disconnect' }));
-            }
-
-            stopHeartbeat();
-            stopClipboardCheck();
-            partnerConnected = false;
-
-            // Switch back to our own room
-            client.unsubscribe(activeTopic);
-            activeTopic = `clipbridge/room_${myDeviceId}`;
-            client.subscribe(activeTopic, { qos: 1 });
-        } else {
-            // WebRTC disconnect
-            cleanupPeerConnection();
-            partnerConnected = false;
-        }
+        cleanupPeerConnection();
+        partnerConnected = false;
 
         connectionPanel.classList.remove('hidden');
         clipboardPanel.classList.add('hidden');
@@ -467,43 +289,8 @@ document.addEventListener('DOMContentLoaded', () => {
         history = [];
         renderHistory();
 
-        // Clear the URL parameter so it doesn't auto-connect on refresh
-        window.history.replaceState({}, document.title, window.location.pathname);
         showNotification('Disconnected');
     });
-
-    // Heartbeat mechanism to detect partner disconnection
-    function startHeartbeat() {
-        stopHeartbeat();
-        heartbeatInterval = setInterval(() => {
-            if (isConnected && partnerConnected) {
-                // Check if partner is still alive (no heartbeat for 10 seconds)
-                if (Date.now() - lastHeartbeat > 10000) {
-                    partnerConnected = false;
-                    updateStatus('Partner Disconnected', true);
-                    showNotification('Partner has disconnected');
-                } else {
-                    sendHeartbeat('heartbeat');
-                }
-            }
-        }, 5000);
-    }
-
-    function stopHeartbeat() {
-        if (heartbeatInterval) {
-            clearInterval(heartbeatInterval);
-            heartbeatInterval = null;
-        }
-    }
-
-    function sendHeartbeat(type) {
-        if (client && client.connected && activeTopic) {
-            client.publish(activeTopic, JSON.stringify({
-                sender: myClientId,
-                type: type
-            }));
-        }
-    }
 
     // Notification system
     function showNotification(message) {
@@ -549,37 +336,21 @@ document.addEventListener('DOMContentLoaded', () => {
         showNotification('App installed successfully!');
     });
 
-    // Connection Mode Switching
-    const cloudModeBtn = document.getElementById('cloudModeBtn');
-    const localModeBtn = document.getElementById('localModeBtn');
-    const localConfig = document.getElementById('localConfig');
-    const signalingServerUrlInput = document.getElementById('signalingServerUrl');
-    const startLocalBtn = document.getElementById('startLocalBtn');
+    // Initialize - Connect to signaling server
+    // Use injected signaling server URL or default
+    const signalingServerUrl = window.SIGNALING_SERVER_URL || 'ws://localhost:3000';
+    initNetwork(signalingServerUrl);
 
-    cloudModeBtn.addEventListener('click', () => {
-        cloudModeBtn.classList.add('active');
-        localModeBtn.classList.remove('active');
-        localConfig.classList.add('hidden');
-        connectionMode = 'cloud';
-        updateStatus('Cloud mode selected', true);
-    });
-
-    localModeBtn.addEventListener('click', () => {
-        localModeBtn.classList.add('active');
-        cloudModeBtn.classList.remove('active');
-        localConfig.classList.remove('hidden');
-        connectionMode = 'local';
-        updateStatus('Local mode selected', true);
-    });
-
-    startLocalBtn.addEventListener('click', () => {
-        const signalingUrl = signalingServerUrlInput.value.trim();
-        if (signalingUrl) {
-            initLocalNetwork(signalingUrl);
-        } else {
-            showNotification('Please enter signaling server URL');
-        }
-    });
+    // Check if we were launched from a QR code scan
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.has('peer')) {
+        const targetId = urlParams.get('peer');
+        targetPeerIdInput.value = targetId;
+        // Auto connect after a short delay
+        setTimeout(() => {
+            if (connectBtn) connectBtn.click();
+        }, 1000);
+    }
 
     // Clipboard Logic
 
@@ -716,28 +487,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function sendClipboardData(content) {
-        if (connectionMode === 'cloud') {
-            if (isConnected && partnerConnected && activeTopic) {
-                const payload = JSON.stringify({
-                    sender: myClientId,
-                    type: content.type,
-                    payload: content.data,
-                    mimeType: content.mimeType || null
-                });
-                client.publish(activeTopic, payload, { qos: 1 });
-            } else {
-                showNotification('Not connected to partner');
-            }
-        } else if (connectionMode === 'local') {
-            if (dataChannel && dataChannel.readyState === 'open') {
-                dataChannel.send(JSON.stringify({
-                    type: content.type,
-                    payload: content.data,
-                    mimeType: content.mimeType || null
-                }));
-            } else {
-                showNotification('Not connected to partner');
-            }
+        if (dataChannel && dataChannel.readyState === 'open') {
+            dataChannel.send(JSON.stringify({
+                type: content.type,
+                payload: content.data,
+                mimeType: content.mimeType || null
+            }));
+        } else {
+            showNotification('Not connected to partner');
         }
     }
 
