@@ -13,6 +13,8 @@
     <link rel="manifest" href="manifest.json">
     <!-- QR Code Generator CDN -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- MQTT for Cloud Relay Connection -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 </head>
 <body>
     <div class="background-blobs">
@@ -61,6 +63,7 @@
             <div class="panel-header">
                 <h2>Clipboard History</h2>
                 <div class="controls">
+                    <button id="downloadAppBtn" class="secondary-btn">💻 Download Desktop App</button>
                     <button id="installAppBtn" class="secondary-btn" style="display: none;">📱 Install App</button>
                     <button id="syncBtn" class="primary-btn">📋 Sync Clipboard</button>
                     <button id="disconnectBtn" class="danger-btn">Disconnect</button>
@@ -73,6 +76,47 @@
                 <!-- Items will be injected here via JS -->
             </div>
         </section>
+
+        <!-- Download App Modal -->
+        <div id="downloadModal" class="modal hidden">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2>Download Desktop App</h2>
+                    <button class="close-modal" id="closeModal">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p>The desktop app works in the background and syncs clipboard automatically!</p>
+                    <div class="platform-options">
+                        <div class="platform-card">
+                            <div class="platform-icon">🪟</div>
+                            <h3>Windows</h3>
+                            <p>Download the .exe installer</p>
+                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" class="download-link">Download from GitHub</a>
+                        </div>
+                        <div class="platform-card">
+                            <div class="platform-icon">🍎</div>
+                            <h3>macOS</h3>
+                            <p>Download the .dmg file</p>
+                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" class="download-link">Download from GitHub</a>
+                        </div>
+                        <div class="platform-card">
+                            <div class="platform-icon">🐧</div>
+                            <h3>Linux</h3>
+                            <p>Download .AppImage or .deb</p>
+                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" class="download-link">Download from GitHub</a>
+                        </div>
+                    </div>
+                    <div class="build-instructions">
+                        <h3>Build from Source</h3>
+                        <p>If you want to build the app yourself:</p>
+                        <pre><code>git clone https://github.com/Bhavish49/clipbridge.git
+cd clipbridge/electron
+npm install
+npm run build:win  # or build:mac, build:linux</code></pre>
+                    </div>
+                </div>
+            </div>
+        </div>
     </main>
 
     <script src="app.js"></script>

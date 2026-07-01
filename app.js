@@ -17,250 +17,205 @@ document.addEventListener('DOMContentLoaded', () => {
     const disconnectBtn = document.getElementById('disconnectBtn');
 
     // State
+    const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    let client = null;
+    let myDeviceId = '';
+    let activeTopic = '';
     let history = [];
     const MAX_HISTORY = 7;
+    let isConnected = false;
     let partnerConnected = false;
+    let heartbeatInterval = null;
+    let lastHeartbeat = 0;
     let clipboardCheckInterval = null;
     let lastClipboardContent = '';
 
-    // WebRTC State
-    let peerConnection = null;
-    let dataChannel = null;
-    let signalingSocket = null;
-    let myPeerId = '';
-    let targetPeerId = '';
+    // We need a unique client ID so we don't process our own messages
+    const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
 
-    // WebRTC Configuration
-    const rtcConfig = {
-        iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' }
-        ]
-    };
-
-    function initNetwork(signalingServerUrl) {
-        updateStatus('Connecting to local network...', false);
-
-        signalingSocket = new WebSocket(signalingServerUrl);
-
-        signalingSocket.onopen = () => {
-            console.log('Connected to signaling server');
-            updateStatus('Connected to signaling server', true);
-        };
-
-        signalingSocket.onmessage = async (event) => {
-            const data = JSON.parse(event.data);
-
-            if (data.type === 'id') {
-                myPeerId = data.id;
-                myPeerIdEl.textContent = myPeerId;
-                setupHostUI();
-                // Generate QR code with signaling server URL and peer ID
-                const qrData = `${signalingServerUrl.replace('ws://', 'http://')}?peer=${myPeerId}`;
-                generateQRCode(qrData);
-            } else if (data.type === 'peers') {
-                console.log('Available peers:', data.peers);
-            } else if (data.type === 'signal') {
-                await handleSignal(data.signal, data.from);
-            } else if (data.type === 'offer') {
-                await handleOffer(data.sdp, data.from);
-            } else if (data.type === 'answer') {
-                await handleAnswer(data.sdp);
-            } else if (data.type === 'ice-candidate') {
-                await handleIceCandidate(data.candidate);
-            } else if (data.type === 'peer-disconnected') {
-                if (data.peerId === targetPeerId) {
-                    partnerConnected = false;
-                    updateStatus('Peer disconnected', true);
-                    showNotification('Peer has disconnected');
-                    cleanupPeerConnection();
-                }
-            }
-        };
-
-        signalingSocket.onerror = (error) => {
-            console.error('Signaling server error:', error);
-            updateStatus('Failed to connect to signaling server', false);
-            showNotification('Failed to connect. Make sure signaling server is running.');
-        };
-
-        signalingSocket.onclose = () => {
-            console.log('Signaling server disconnected');
-            if (partnerConnected) {
-                partnerConnected = false;
-                updateStatus('Connection lost', true);
-                showNotification('Connection lost');
-            }
-        };
-    }
-
-    async function createPeerConnection() {
-        peerConnection = new RTCPeerConnection(rtcConfig);
-
-        peerConnection.onicecandidate = (event) => {
-            if (event.candidate) {
-                signalingSocket.send(JSON.stringify({
-                    type: 'ice-candidate',
-                    target: targetPeerId,
-                    candidate: event.candidate
-                }));
-            }
-        };
-
-        peerConnection.onconnectionstatechange = () => {
-            console.log('Connection state:', peerConnection.connectionState);
-            if (peerConnection.connectionState === 'connected') {
-                partnerConnected = true;
-                updateStatus('Connected via P2P!', true);
-                connectionPanel.classList.add('hidden');
-                clipboardPanel.classList.remove('hidden');
-                startClipboardCheck();
-                showNotification('P2P connection established!');
-            } else if (peerConnection.connectionState === 'disconnected' || peerConnection.connectionState === 'failed') {
-                partnerConnected = false;
-                updateStatus('P2P connection lost', true);
-                showNotification('P2P connection lost');
-            }
-        };
-
-        // Create data channel for clipboard sync
-        dataChannel = peerConnection.createDataChannel('clipboard', {
-            ordered: true
+    function initNetwork() {
+        updateStatus('Connecting to Cloud Relay...', false);
+        
+        // Generate a 5-character room code
+        myDeviceId = Math.random().toString(36).substring(2, 7).toUpperCase();
+        
+        client = mqtt.connect(BROKER_URL, {
+            clientId: myClientId,
+            clean: true,
+            connectTimeout: 10000,
+            reconnectPeriod: 3000,
+            keepalive: 60,
         });
 
-        dataChannel.onopen = () => {
-            console.log('Data channel opened');
-        };
+        client.on('connect', () => {
+            console.log('Connected to MQTT broker');
+            isConnected = true;
+            
+            // As the host, subscribe to our own room
+            activeTopic = `clipbridge/room_${myDeviceId}`;
+            client.subscribe(activeTopic, { qos: 1 }, (err) => {
+                if (!err) {
+                    setupHostUI();
+                    startHeartbeat();
+                } else {
+                    console.error('Failed to subscribe to own topic');
+                    updateStatus('Error connecting to room', false);
+                }
+            });
+        });
 
-        dataChannel.onmessage = (event) => {
-            const data = JSON.parse(event.data);
-            handleClipboardData(data);
-        };
+        client.on('message', (topic, message) => {
+            if (topic === activeTopic) {
+                try {
+                    const data = JSON.parse(message.toString());
+                    // Ignore our own messages
+                    if (data.sender !== myClientId) {
+                        // If it's a ping from a partner joining the room, update the Host UI!
+                        if (data.type === 'ping') {
+                            partnerConnected = true;
+                            lastHeartbeat = Date.now();
+                            updateStatus('Partner Connected!', true);
+                            connectionPanel.classList.add('hidden');
+                            clipboardPanel.classList.remove('hidden');
+                            startClipboardCheck();
+                            // Send pong back
+                            sendHeartbeat('pong');
+                            return;
+                        }
 
-        dataChannel.onclose = () => {
-            console.log('Data channel closed');
-        };
-    }
+                        // If it's a pong, update partner status
+                        if (data.type === 'pong' || data.type === 'heartbeat') {
+                            partnerConnected = true;
+                            lastHeartbeat = Date.now();
+                            if (data.type === 'heartbeat') {
+                                sendHeartbeat('heartbeat');
+                            }
+                            return;
+                        }
 
-    async function handleSignal(signal, from) {
-        if (!peerConnection) {
-            await createPeerConnection();
-        }
-        targetPeerId = from;
-    }
+                        // If it's a disconnect notification
+                        if (data.type === 'disconnect') {
+                            partnerConnected = false;
+                            updateStatus('Partner Disconnected', true);
+                            showNotification('Partner has disconnected');
+                            return;
+                        }
 
-    async function handleOffer(sdp, from) {
-        if (!peerConnection) {
-            await createPeerConnection();
-        }
-        targetPeerId = from;
+                        // Otherwise it's clipboard content (text, image, or file)
+                        if (data.payload) {
+                            const content = {
+                                type: data.type || 'text',
+                                data: data.payload,
+                                mimeType: data.mimeType || null
+                            };
+                            addToHistory(content, 'received');
+                            writeToClipboard(content);
+                            showNotification(`Received ${content.type}`);
+                        }
+                    }
+                } catch (e) {
+                    console.error('Failed to parse message', e);
+                }
+            }
+        });
 
-        peerConnection.ondatachannel = (event) => {
-            dataChannel = event.channel;
-            dataChannel.onmessage = (event) => {
-                const data = JSON.parse(event.data);
-                handleClipboardData(data);
-            };
-        };
+        client.on('error', (err) => {
+            console.error('MQTT error:', err);
+            isConnected = false;
+            updateStatus('Connection Error - Retrying...', false);
+        });
 
-        await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
-        const answer = await peerConnection.createAnswer();
-        await peerConnection.setLocalDescription(answer);
+        client.on('offline', () => {
+            isConnected = false;
+            partnerConnected = false;
+            updateStatus('Offline - Reconnecting...', false);
+            stopHeartbeat();
+            stopClipboardCheck();
+        });
 
-        signalingSocket.send(JSON.stringify({
-            type: 'answer',
-            target: from,
-            sdp: peerConnection.localDescription
-        }));
-    }
-
-    async function handleAnswer(sdp) {
-        await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
-    }
-
-    async function handleIceCandidate(candidate) {
-        await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-    }
-
-    async function connectToPeer(peerId) {
-        targetPeerId = peerId;
-        await createPeerConnection();
-
-        const offer = await peerConnection.createOffer();
-        await peerConnection.setLocalDescription(offer);
-
-        signalingSocket.send(JSON.stringify({
-            type: 'offer',
-            target: peerId,
-            sdp: peerConnection.localDescription
-        }));
-    }
-
-    function handleClipboardData(data) {
-        const content = {
-            type: data.type || 'text',
-            data: data.payload,
-            mimeType: data.mimeType || null
-        };
-        addToHistory(content, 'received');
-        writeToClipboard(content);
-        showNotification(`Received ${content.type}`);
-    }
-
-    function cleanupPeerConnection() {
-        if (dataChannel) {
-            dataChannel.close();
-            dataChannel = null;
-        }
-        if (peerConnection) {
-            peerConnection.close();
-            peerConnection = null;
-        }
-        stopClipboardCheck();
+        client.on('reconnect', () => {
+            updateStatus('Reconnecting...', false);
+        });
     }
 
     function setupHostUI() {
+        myPeerIdEl.textContent = myDeviceId;
         partnerConnected = false;
         updateStatus('Waiting for partner...', true);
-    }
-
-    function generateQRCode(data) {
+        
+        // Generate QR Code containing the full URL with ID
+        const connectUrl = `${window.location.origin}${window.location.pathname}?connect=${myDeviceId}`;
         qrcodeContainer.innerHTML = '';
         new QRCode(qrcodeContainer, {
-            text: data,
+            text: connectUrl,
             width: 128,
             height: 128,
             colorDark: "#0f172a",
             colorLight: "#ffffff",
             correctLevel: QRCode.CorrectLevel.L
         });
+
+        // Check if we were launched from a QR code scan
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.has('connect')) {
+            const targetId = urlParams.get('connect');
+            targetPeerIdInput.value = targetId;
+            // Auto connect
+            setTimeout(() => connectBtn.click(), 500);
+        }
     }
 
-    // Connect to peer
+    // Connect to another peer's room
     connectBtn.addEventListener('click', () => {
-        const targetId = targetPeerIdInput.value.trim();
+        const targetId = targetPeerIdInput.value.trim().toUpperCase();
         if (!targetId) {
             showNotification('Please enter a Device ID');
             return;
         }
 
-        if (!signalingSocket || signalingSocket.readyState !== WebSocket.OPEN) {
-            showNotification('Not connected to signaling server. Please start the signaling server first.');
-            return;
-        }
-
-        if (targetId === myPeerId) {
+        if (targetId === myDeviceId) {
             showNotification('Cannot connect to your own device');
             return;
         }
 
-        connectToPeer(targetId);
-        updateStatus('Connecting to peer...', false);
+        if (!isConnected) {
+            showNotification('Not connected to server. Please wait...');
+            return;
+        }
+
+        updateStatus('Joining Room...', false);
+        
+        // Unsubscribe from our old room, subscribe to the target room
+        client.unsubscribe(activeTopic);
+        activeTopic = `clipbridge/room_${targetId}`;
+        
+        client.subscribe(activeTopic, { qos: 1 }, (err) => {
+            if (!err) {
+                partnerConnected = true;
+                lastHeartbeat = Date.now();
+                updateStatus('Connected & Linked!', true);
+                // Switch UI
+                connectionPanel.classList.add('hidden');
+                clipboardPanel.classList.remove('hidden');
+                startHeartbeat();
+                startClipboardCheck();
+                
+                // Send a ping so the other side knows we joined
+                sendHeartbeat('ping');
+                showNotification('Connected to partner!');
+            } else {
+                showNotification('Failed to join room. Please try again.');
+                updateStatus('Failed to join', false);
+                // Re-subscribe to own room
+                activeTopic = `clipbridge/room_${myDeviceId}`;
+                client.subscribe(activeTopic);
+            }
+        });
     });
 
     // Copy ID button
     copyIdBtn.addEventListener('click', () => {
-        navigator.clipboard.writeText(myPeerId).then(() => {
+        navigator.clipboard.writeText(myPeerIdEl.textContent).then(() => {
             const originalIcon = copyIdBtn.innerHTML;
             copyIdBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
             setTimeout(() => {
@@ -280,17 +235,63 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     disconnectBtn.addEventListener('click', () => {
-        cleanupPeerConnection();
+        // Send disconnect notification to partner
+        if (partnerConnected && isConnected) {
+            client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'disconnect' }));
+        }
+        
+        stopHeartbeat();
+        stopClipboardCheck();
         partnerConnected = false;
-
+        
+        // Switch back to our own room
+        client.unsubscribe(activeTopic);
+        activeTopic = `clipbridge/room_${myDeviceId}`;
+        client.subscribe(activeTopic, { qos: 1 });
+        
         connectionPanel.classList.remove('hidden');
         clipboardPanel.classList.add('hidden');
         updateStatus('Waiting for partner...', true);
         history = [];
         renderHistory();
-
+        
+        // Clear the URL parameter so it doesn't auto-connect on refresh
+        window.history.replaceState({}, document.title, window.location.pathname);
         showNotification('Disconnected');
     });
+
+    // Heartbeat mechanism to detect partner disconnection
+    function startHeartbeat() {
+        stopHeartbeat();
+        heartbeatInterval = setInterval(() => {
+            if (isConnected && partnerConnected) {
+                // Check if partner is still alive (no heartbeat for 10 seconds)
+                if (Date.now() - lastHeartbeat > 10000) {
+                    partnerConnected = false;
+                    updateStatus('Partner Disconnected', true);
+                    showNotification('Partner has disconnected');
+                } else {
+                    sendHeartbeat('heartbeat');
+                }
+            }
+        }, 5000);
+    }
+
+    function stopHeartbeat() {
+        if (heartbeatInterval) {
+            clearInterval(heartbeatInterval);
+            heartbeatInterval = null;
+        }
+    }
+
+    function sendHeartbeat(type) {
+        if (client && client.connected && activeTopic) {
+            client.publish(activeTopic, JSON.stringify({
+                sender: myClientId,
+                type: type
+            }));
+        }
+    }
 
     // Notification system
     function showNotification(message) {
@@ -306,6 +307,25 @@ document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => notification.remove(), 300);
         }, 3000);
     }
+
+    // Download App Modal Logic
+    const downloadAppBtn = document.getElementById('downloadAppBtn');
+    const downloadModal = document.getElementById('downloadModal');
+    const closeModal = document.getElementById('closeModal');
+
+    downloadAppBtn.addEventListener('click', () => {
+        downloadModal.classList.remove('hidden');
+    });
+
+    closeModal.addEventListener('click', () => {
+        downloadModal.classList.add('hidden');
+    });
+
+    downloadModal.addEventListener('click', (e) => {
+        if (e.target === downloadModal) {
+            downloadModal.classList.add('hidden');
+        }
+    });
 
     // PWA Installation Logic
     let deferredPrompt;
@@ -335,22 +355,6 @@ document.addEventListener('DOMContentLoaded', () => {
         installAppBtn.style.display = 'none';
         showNotification('App installed successfully!');
     });
-
-    // Initialize - Connect to signaling server
-    // Use injected signaling server URL or default
-    const signalingServerUrl = window.SIGNALING_SERVER_URL || 'ws://localhost:3000';
-    initNetwork(signalingServerUrl);
-
-    // Check if we were launched from a QR code scan
-    const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.has('peer')) {
-        const targetId = urlParams.get('peer');
-        targetPeerIdInput.value = targetId;
-        // Auto connect after a short delay
-        setTimeout(() => {
-            if (connectBtn) connectBtn.click();
-        }, 1000);
-    }
 
     // Clipboard Logic
 
@@ -487,12 +491,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function sendClipboardData(content) {
-        if (dataChannel && dataChannel.readyState === 'open') {
-            dataChannel.send(JSON.stringify({
+        if (isConnected && partnerConnected && activeTopic) {
+            const payload = JSON.stringify({
+                sender: myClientId,
                 type: content.type,
                 payload: content.data,
                 mimeType: content.mimeType || null
-            }));
+            });
+            client.publish(activeTopic, payload, { qos: 1 });
         } else {
             showNotification('Not connected to partner');
         }

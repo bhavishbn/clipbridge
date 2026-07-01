@@ -1,6 +1,6 @@
 # Clipbridge - P2P Clipboard Sync
 
-Seamlessly sync your clipboard between devices (laptop ↔ mobile) using a web-based interface. Works offline like ShareIt!
+Seamlessly sync your clipboard between devices (laptop ↔ mobile) using a web-based interface.
 
 ## Why Use Clipbridge?
 
@@ -11,32 +11,26 @@ Ever copied something on your laptop and needed it on your phone? Or found code 
 - **Share links** from laptop to phone for social media
 - **Send addresses** from laptop to phone for navigation
 - **Transfer notes** quickly without emailing or messaging
-- **Sync images** between devices with download option
-- **Works offline** - No internet required after initial setup
 
 No more typing out long URLs, codes, or addresses manually. Just copy on one device, and it appears on the other!
 
 ## How to Use
 
-### Step 1: Start the Signaling Server
+### Step 1: Start the Server
 
+Using ngrok (recommended - works from anywhere):
 ```powershell
-.\start-signaling-server.ps1
+.\start-with-ngrok.ps1
 ```
 
-This starts the local WebRTC signaling server and shows your local IP address (e.g., `http://192.168.1.100:3000`).
+This opens two windows and gives you an HTTPS URL like `https://xxxx.ngrok-free.app`
 
-**Requirements:**
-- Node.js installed
-- Both devices on the same WiFi network
-- Keep the server running while using Clipbridge
+### Step 2: Open on Your Laptop
 
-### Step 2: Open Clipbridge
-
-1. Open the URL shown in the terminal (e.g., `http://192.168.1.100:3000`) in your browser
-2. You'll see your **Device ID** (random code)
+1. Open the URL in your browser
+2. You'll see your **Device ID** (5-character code)
 3. A **QR code** will be displayed
-4. Status shows "Connected to signaling server"
+4. Status shows "Waiting for partner..."
 
 ### Step 3: Connect Your Phone
 
@@ -48,61 +42,53 @@ This starts the local WebRTC signaling server and shows your local IP address (e
 
 **Or Enter Device ID Manually:**
 1. On your phone, open the same URL
-2. Enter the Device ID from your laptop
+2. Enter the 5-character Device ID from your laptop
 3. Click "Connect"
 
 ### Step 4: Start Syncing
 
 Once connected:
-- Both devices show "Connected via P2P!" status
-- **Copy any text or image** on either device
+- Both devices show "Partner Connected" status
+- **Copy any text** on either device
 - It **automatically syncs** to the other device
 - See clipboard history with timestamps
 
-### Step 5: Disconnect
+### Step 5: Manual Sync (Optional)
+
+If auto-sync doesn't work:
+1. Copy text on your device
+2. Click "Push Current Clipboard" button
+3. Text is sent to your partner
+
+### Step 6: Disconnect
 
 Click "Disconnect" button to stop syncing and return to waiting for new connections.
 
 ## Features
 
-- **Offline P2P sync**: Works without internet (like ShareIt)
-- **Direct device-to-device**: WebRTC connection via local network
-- **Multi-format support**: Text, images, and files
-- **Image download**: Save images directly from clipboard history
-- **PWA support**: Install as a native app on your device
-- **QR code connection**: Easy mobile pairing
-- **Clipboard history**: Last 7 items with timestamps
-- **Auto-sync**: Syncs on copy events
-- **Manual sync**: Push clipboard button for manual sync
-- **Modern UI**: Glassmorphism design with animations
-
-## Requirements
-
-- **Node.js** (for signaling server)
-- **Same WiFi network** for both devices
-- **Modern browser** with WebRTC support
-- **HTTPS** (for clipboard API) - Use ngrok if needed
+- Real-time sync via MQTT
+- QR code connection for easy mobile pairing
+- Clipboard history (last 7 items)
+- Auto-sync on copy events
+- Connection status with heartbeat monitoring
+- Partner disconnect detection
+- Auto-reconnection on network drops
+- Modern glassmorphism UI
 
 ## Troubleshooting
 
 **Phone can't reach the page?**
-- Ensure both devices on same WiFi network
-- Check firewall settings
-- Verify signaling server is running
+- Use ngrok to bypass local network issues
+- Ensure both devices have internet connection
 
 **Clipboard sync not working?**
+- Ensure you're using HTTPS (required by browsers)
 - Allow clipboard permissions in browser
-- Verify both devices show "Connected via P2P!"
-- Ensure devices on same network
+- Verify both devices show "Partner Connected"
 
 **Connection drops?**
-- Restart signaling server
-- Refresh page on both devices
-- Check WiFi connection
-
-**Need HTTPS for mobile?**
-- Use ngrok: `.\start-with-ngrok.ps1`
-- This provides HTTPS for clipboard API on mobile
+- App auto-reconnects - wait a few seconds
+- Refresh page if issues persist
 
 ## License
 

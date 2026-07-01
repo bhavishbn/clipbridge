@@ -245,82 +245,6 @@ header p {
     color: var(--text-muted);
 }
 
-.connection-mode {
-    margin-bottom: 24px;
-}
-
-.connection-mode label {
-    display: block;
-    margin-bottom: 8px;
-    color: var(--text-muted);
-    font-size: 0.9rem;
-}
-
-.mode-selector {
-    display: flex;
-    gap: 12px;
-    justify-content: center;
-}
-
-.mode-btn {
-    flex: 1;
-    padding: 12px 20px;
-    border: 2px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.05);
-    color: var(--text-muted);
-    border-radius: 12px;
-    cursor: pointer;
-    transition: all 0.3s;
-    font-size: 0.9rem;
-    font-weight: 600;
-}
-
-.mode-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.2);
-}
-
-.mode-btn.active {
-    background: rgba(139, 92, 246, 0.2);
-    border-color: var(--primary);
-    color: var(--primary);
-}
-
-.local-config {
-    margin-bottom: 24px;
-    padding: 16px;
-    background: rgba(139, 92, 246, 0.1);
-    border: 1px solid rgba(139, 92, 246, 0.3);
-    border-radius: 12px;
-}
-
-.local-config label {
-    display: block;
-    margin-bottom: 8px;
-    color: var(--text-muted);
-    font-size: 0.9rem;
-}
-
-.local-config input {
-    width: 100%;
-    padding: 12px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 8px;
-    color: var(--text-main);
-    font-size: 0.95rem;
-    margin-bottom: 12px;
-}
-
-.local-config input:focus {
-    outline: none;
-    border-color: var(--primary);
-}
-
-.local-config button {
-    width: 100%;
-}
-
 .divider {
     display: flex;
     align-items: center;
@@ -564,6 +488,165 @@ button {
 @keyframes slideIn {
     from { opacity: 0; transform: translateY(-10px); }
     to { opacity: 1; transform: translateY(0); }
+}
+
+/* Modal */
+.modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    backdrop-filter: blur(5px);
+}
+
+.modal.hidden {
+    display: none;
+}
+
+.modal-content {
+    background: rgba(15, 15, 35, 0.95);
+    border: 1px solid rgba(139, 92, 246, 0.3);
+    border-radius: 20px;
+    padding: 30px;
+    max-width: 600px;
+    width: 90%;
+    max-height: 80vh;
+    overflow-y: auto;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+    padding-bottom: 15px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.modal-header h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    color: var(--text-main);
+}
+
+.close-modal {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 2rem;
+    cursor: pointer;
+    padding: 0;
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    transition: all 0.2s;
+}
+
+.close-modal:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-main);
+}
+
+.modal-body p {
+    color: var(--text-muted);
+    margin-bottom: 20px;
+}
+
+.platform-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 15px;
+    margin-bottom: 25px;
+}
+
+.platform-card {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+    transition: all 0.2s;
+}
+
+.platform-card:hover {
+    background: rgba(255, 255, 255, 0.1);
+    transform: translateY(-2px);
+    border-color: rgba(139, 92, 246, 0.3);
+}
+
+.platform-icon {
+    font-size: 3rem;
+    margin-bottom: 10px;
+}
+
+.platform-card h3 {
+    margin: 10px 0 5px;
+    font-size: 1rem;
+    color: var(--text-main);
+}
+
+.platform-card p {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    margin-bottom: 15px;
+}
+
+.download-link {
+    display: inline-block;
+    background: var(--primary);
+    color: white;
+    padding: 8px 16px;
+    border-radius: 8px;
+    text-decoration: none;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: all 0.2s;
+}
+
+.download-link:hover {
+    background: var(--primary-hover);
+    transform: scale(1.05);
+}
+
+.build-instructions {
+    background: rgba(139, 92, 246, 0.1);
+    border: 1px solid rgba(139, 92, 246, 0.3);
+    border-radius: 12px;
+    padding: 20px;
+}
+
+.build-instructions h3 {
+    margin: 0 0 10px;
+    font-size: 1rem;
+    color: var(--text-main);
+}
+
+.build-instructions p {
+    margin-bottom: 10px;
+}
+
+.build-instructions pre {
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 8px;
+    padding: 15px;
+    overflow-x: auto;
+    margin: 0;
+}
+
+.build-instructions code {
+    color: #6ee7b7;
+    font-size: 0.85rem;
+    font-family: 'Courier New', monospace;
 }
 
 /* Notification System */
