@@ -30,26 +30,210 @@ document.addEventListener('DOMContentLoaded', () => {
     let clipboardCheckInterval = null;
     let lastClipboardContent = '';
 
+    // WebRTC State
+    let peerConnection = null;
+    let dataChannel = null;
+    let signalingSocket = null;
+    let myPeerId = '';
+    let targetPeerId = '';
+    let connectionMode = 'cloud'; // 'cloud' or 'local'
+
     // We need a unique client ID so we don't process our own messages
     const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
 
-    let currentMode = 'cloud'; // 'cloud' or 'local'
+    // WebRTC Configuration
+    const rtcConfig = {
+        iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' }
+        ]
+    };
+
+    function initLocalNetwork(signalingServerUrl) {
+        connectionMode = 'local';
+        updateStatus('Connecting to local network...', false);
+
+        signalingSocket = new WebSocket(signalingServerUrl);
+
+        signalingSocket.onopen = () => {
+            console.log('Connected to signaling server');
+        };
+
+        signalingSocket.onmessage = async (event) => {
+            const data = JSON.parse(event.data);
+
+            if (data.type === 'id') {
+                myPeerId = data.id;
+                myPeerIdEl.textContent = myPeerId;
+                setupHostUI();
+                generateQRCode(signalingServerUrl.replace('ws://', 'http://') + '?peer=' + myPeerId);
+            } else if (data.type === 'peers') {
+                console.log('Available peers:', data.peers);
+            } else if (data.type === 'signal') {
+                await handleSignal(data.signal, data.from);
+            } else if (data.type === 'offer') {
+                await handleOffer(data.sdp, data.from);
+            } else if (data.type === 'answer') {
+                await handleAnswer(data.sdp);
+            } else if (data.type === 'ice-candidate') {
+                await handleIceCandidate(data.candidate);
+            } else if (data.type === 'peer-disconnected') {
+                if (data.peerId === targetPeerId) {
+                    partnerConnected = false;
+                    updateStatus('Peer disconnected', true);
+                    showNotification('Peer has disconnected');
+                    cleanupPeerConnection();
+                }
+            }
+        };
+
+        signalingSocket.onerror = (error) => {
+            console.error('Signaling server error:', error);
+            updateStatus('Failed to connect to signaling server', false);
+        };
+
+        signalingSocket.onclose = () => {
+            console.log('Signaling server disconnected');
+            if (partnerConnected) {
+                partnerConnected = false;
+                updateStatus('Connection lost', true);
+            }
+        };
+    }
+
+    async function createPeerConnection() {
+        peerConnection = new RTCPeerConnection(rtcConfig);
+
+        peerConnection.onicecandidate = (event) => {
+            if (event.candidate) {
+                signalingSocket.send(JSON.stringify({
+                    type: 'ice-candidate',
+                    target: targetPeerId,
+                    candidate: event.candidate
+                }));
+            }
+        };
+
+        peerConnection.onconnectionstatechange = () => {
+            console.log('Connection state:', peerConnection.connectionState);
+            if (peerConnection.connectionState === 'connected') {
+                partnerConnected = true;
+                updateStatus('Connected via P2P!', true);
+                connectionPanel.classList.add('hidden');
+                clipboardPanel.classList.remove('hidden');
+                startClipboardCheck();
+                showNotification('P2P connection established!');
+            } else if (peerConnection.connectionState === 'disconnected' || peerConnection.connectionState === 'failed') {
+                partnerConnected = false;
+                updateStatus('P2P connection lost', true);
+                showNotification('P2P connection lost');
+            }
+        };
+
+        // Create data channel for clipboard sync
+        dataChannel = peerConnection.createDataChannel('clipboard', {
+            ordered: true
+        });
+
+        dataChannel.onopen = () => {
+            console.log('Data channel opened');
+        };
+
+        dataChannel.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            handleClipboardData(data);
+        };
+
+        dataChannel.onclose = () => {
+            console.log('Data channel closed');
+        };
+    }
+
+    async function handleSignal(signal, from) {
+        if (!peerConnection) {
+            await createPeerConnection();
+        }
+        targetPeerId = from;
+    }
+
+    async function handleOffer(sdp, from) {
+        if (!peerConnection) {
+            await createPeerConnection();
+        }
+        targetPeerId = from;
+
+        peerConnection.ondatachannel = (event) => {
+            dataChannel = event.channel;
+            dataChannel.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                handleClipboardData(data);
+            };
+        };
+
+        await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
+        const answer = await peerConnection.createAnswer();
+        await peerConnection.setLocalDescription(answer);
+
+        signalingSocket.send(JSON.stringify({
+            type: 'answer',
+            target: from,
+            sdp: peerConnection.localDescription
+        }));
+    }
+
+    async function handleAnswer(sdp) {
+        await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
+    }
+
+    async function handleIceCandidate(candidate) {
+        await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+    }
+
+    async function connectToPeer(peerId) {
+        targetPeerId = peerId;
+        await createPeerConnection();
+
+        const offer = await peerConnection.createOffer();
+        await peerConnection.setLocalDescription(offer);
+
+        signalingSocket.send(JSON.stringify({
+            type: 'offer',
+            target: peerId,
+            sdp: peerConnection.localDescription
+        }));
+    }
+
+    function handleClipboardData(data) {
+        const content = {
+            type: data.type || 'text',
+            data: data.payload,
+            mimeType: data.mimeType || null
+        };
+        addToHistory(content, 'received');
+        writeToClipboard(content);
+        showNotification(`Received ${content.type}`);
+    }
+
+    function cleanupPeerConnection() {
+        if (dataChannel) {
+            dataChannel.close();
+            dataChannel = null;
+        }
+        if (peerConnection) {
+            peerConnection.close();
+            peerConnection = null;
+        }
+        stopClipboardCheck();
+    }
 
     function initNetwork() {
-        const brokerURL = currentMode === 'cloud'
-            ? BROKER_URL
-            : `ws://${document.getElementById('brokerIP').value}:${document.getElementById('brokerPort').value}/mqtt`;
-
-        updateStatus(currentMode === 'cloud' ? 'Connecting to Cloud Relay...' : 'Connecting to Local Broker...', false);
+        connectionMode = 'cloud';
+        updateStatus('Connecting to Cloud Relay...', false);
 
         // Generate a 5-character room code
         myDeviceId = Math.random().toString(36).substring(2, 7).toUpperCase();
 
-        if (client) {
-            client.end();
-        }
-
-        client = mqtt.connect(brokerURL, {
+        client = mqtt.connect(BROKER_URL, {
             clientId: myClientId,
             clean: true,
             connectTimeout: 10000,
@@ -183,49 +367,61 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        if (targetId === myDeviceId) {
-            showNotification('Cannot connect to your own device');
-            return;
-        }
-
-        if (!isConnected) {
-            showNotification('Not connected to server. Please wait...');
-            return;
-        }
-
-        updateStatus('Joining Room...', false);
-        
-        // Unsubscribe from our old room, subscribe to the target room
-        client.unsubscribe(activeTopic);
-        activeTopic = `clipbridge/room_${targetId}`;
-        
-        client.subscribe(activeTopic, { qos: 1 }, (err) => {
-            if (!err) {
-                partnerConnected = true;
-                lastHeartbeat = Date.now();
-                updateStatus('Connected & Linked!', true);
-                // Switch UI
-                connectionPanel.classList.add('hidden');
-                clipboardPanel.classList.remove('hidden');
-                startHeartbeat();
-                startClipboardCheck();
-                
-                // Send a ping so the other side knows we joined
-                sendHeartbeat('ping');
-                showNotification('Connected to partner!');
-            } else {
-                showNotification('Failed to join room. Please try again.');
-                updateStatus('Failed to join', false);
-                // Re-subscribe to own room
-                activeTopic = `clipbridge/room_${myDeviceId}`;
-                client.subscribe(activeTopic);
+        if (connectionMode === 'cloud') {
+            if (targetId === myDeviceId) {
+                showNotification('Cannot connect to your own device');
+                return;
             }
-        });
+
+            if (!isConnected) {
+                showNotification('Not connected to server. Please wait...');
+                return;
+            }
+
+            updateStatus('Joining Room...', false);
+
+            // Unsubscribe from our old room, subscribe to the target room
+            client.unsubscribe(activeTopic);
+            activeTopic = `clipbridge/room_${targetId}`;
+
+            client.subscribe(activeTopic, { qos: 1 }, (err) => {
+                if (!err) {
+                    partnerConnected = true;
+                    lastHeartbeat = Date.now();
+                    updateStatus('Connected & Linked!', true);
+                    // Switch UI
+                    connectionPanel.classList.add('hidden');
+                    clipboardPanel.classList.remove('hidden');
+                    startHeartbeat();
+                    startClipboardCheck();
+
+                    // Send a ping so the other side knows we joined
+                    sendHeartbeat('ping');
+                    showNotification('Connected to partner!');
+                } else {
+                    updateStatus('Failed to connect', false);
+                    showNotification('Could not connect to partner device');
+                }
+            });
+        } else {
+            // Local WebRTC mode
+            if (!signalingSocket || signalingSocket.readyState !== WebSocket.OPEN) {
+                showNotification('Not connected to signaling server');
+                return;
+            }
+            if (targetId === myPeerId) {
+                showNotification('Cannot connect to your own device');
+                return;
+            }
+            connectToPeer(targetId);
+            updateStatus('Connecting to peer...', false);
+        }
     });
 
     // Copy ID button
     copyIdBtn.addEventListener('click', () => {
-        navigator.clipboard.writeText(myPeerIdEl.textContent).then(() => {
+        const idToCopy = connectionMode === 'cloud' ? myDeviceId : myPeerId;
+        navigator.clipboard.writeText(idToCopy).then(() => {
             const originalIcon = copyIdBtn.innerHTML;
             copyIdBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
             setTimeout(() => {
@@ -245,26 +441,32 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     disconnectBtn.addEventListener('click', () => {
-        // Send disconnect notification to partner
-        if (partnerConnected && isConnected) {
-            client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'disconnect' }));
+        if (connectionMode === 'cloud') {
+            // Send disconnect notification to partner
+            if (partnerConnected && isConnected) {
+                client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'disconnect' }));
+            }
+
+            stopHeartbeat();
+            stopClipboardCheck();
+            partnerConnected = false;
+
+            // Switch back to our own room
+            client.unsubscribe(activeTopic);
+            activeTopic = `clipbridge/room_${myDeviceId}`;
+            client.subscribe(activeTopic, { qos: 1 });
+        } else {
+            // WebRTC disconnect
+            cleanupPeerConnection();
+            partnerConnected = false;
         }
-        
-        stopHeartbeat();
-        stopClipboardCheck();
-        partnerConnected = false;
-        
-        // Switch back to our own room
-        client.unsubscribe(activeTopic);
-        activeTopic = `clipbridge/room_${myDeviceId}`;
-        client.subscribe(activeTopic, { qos: 1 });
-        
+
         connectionPanel.classList.remove('hidden');
         clipboardPanel.classList.add('hidden');
         updateStatus('Waiting for partner...', true);
         history = [];
         renderHistory();
-        
+
         // Clear the URL parameter so it doesn't auto-connect on refresh
         window.history.replaceState({}, document.title, window.location.pathname);
         showNotification('Disconnected');
@@ -347,27 +549,36 @@ document.addEventListener('DOMContentLoaded', () => {
         showNotification('App installed successfully!');
     });
 
-    // Mode Selector Logic
-    const modeBtns = document.querySelectorAll('.mode-btn');
+    // Connection Mode Switching
+    const cloudModeBtn = document.getElementById('cloudModeBtn');
+    const localModeBtn = document.getElementById('localModeBtn');
     const localConfig = document.getElementById('localConfig');
+    const signalingServerUrlInput = document.getElementById('signalingServerUrl');
+    const startLocalBtn = document.getElementById('startLocalBtn');
 
-    modeBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            modeBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            currentMode = btn.dataset.mode;
+    cloudModeBtn.addEventListener('click', () => {
+        cloudModeBtn.classList.add('active');
+        localModeBtn.classList.remove('active');
+        localConfig.classList.add('hidden');
+        connectionMode = 'cloud';
+        updateStatus('Cloud mode selected', true);
+    });
 
-            if (currentMode === 'local') {
-                localConfig.classList.remove('hidden');
-            } else {
-                localConfig.classList.add('hidden');
-            }
+    localModeBtn.addEventListener('click', () => {
+        localModeBtn.classList.add('active');
+        cloudModeBtn.classList.remove('active');
+        localConfig.classList.remove('hidden');
+        connectionMode = 'local';
+        updateStatus('Local mode selected', true);
+    });
 
-            // Reconnect with new mode
-            if (isConnected) {
-                initNetwork();
-            }
-        });
+    startLocalBtn.addEventListener('click', () => {
+        const signalingUrl = signalingServerUrlInput.value.trim();
+        if (signalingUrl) {
+            initLocalNetwork(signalingUrl);
+        } else {
+            showNotification('Please enter signaling server URL');
+        }
     });
 
     // Clipboard Logic
@@ -505,16 +716,28 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function sendClipboardData(content) {
-        if (isConnected && partnerConnected && activeTopic) {
-            const payload = JSON.stringify({
-                sender: myClientId,
-                type: content.type,
-                payload: content.data,
-                mimeType: content.mimeType || null
-            });
-            client.publish(activeTopic, payload, { qos: 1 });
-        } else {
-            showNotification('Not connected to partner');
+        if (connectionMode === 'cloud') {
+            if (isConnected && partnerConnected && activeTopic) {
+                const payload = JSON.stringify({
+                    sender: myClientId,
+                    type: content.type,
+                    payload: content.data,
+                    mimeType: content.mimeType || null
+                });
+                client.publish(activeTopic, payload, { qos: 1 });
+            } else {
+                showNotification('Not connected to partner');
+            }
+        } else if (connectionMode === 'local') {
+            if (dataChannel && dataChannel.readyState === 'open') {
+                dataChannel.send(JSON.stringify({
+                    type: content.type,
+                    payload: content.data,
+                    mimeType: content.mimeType || null
+                }));
+            } else {
+                showNotification('Not connected to partner');
+            }
         }
     }
 

@@ -29,17 +29,20 @@
         </header>
 
         <section class="connection-panel" id="connectionPanel">
-            <div class="mode-selector">
-                <button class="mode-btn active" data-mode="cloud">☁️ Cloud (Internet)</button>
-                <button class="mode-btn" data-mode="local">🏠 Local Network (No Internet)</button>
-            </div>
-            <div class="local-config hidden" id="localConfig">
-                <div class="input-group">
-                    <input type="text" id="brokerIP" placeholder="Broker IP (e.g., 192.168.1.100)" value="localhost">
-                    <input type="number" id="brokerPort" placeholder="Port" value="8084" style="width: 100px;">
+            <div class="connection-mode">
+                <label>Connection Mode:</label>
+                <div class="mode-selector">
+                    <button id="cloudModeBtn" class="mode-btn active">☁️ Cloud (Internet)</button>
+                    <button id="localModeBtn" class="mode-btn">📶 Local (Offline)</button>
                 </div>
-                <p class="hint">Run local broker: <code>node local-broker.js</code></p>
             </div>
+
+            <div id="localConfig" class="local-config hidden">
+                <label>Signaling Server URL:</label>
+                <input type="text" id="signalingServerUrl" placeholder="ws://192.168.1.100:3000" value="ws://localhost:3000">
+                <button id="startLocalBtn" class="primary-btn">Start Local Server</button>
+            </div>
+
             <div class="status-indicator">
                 <div class="pulse-dot" id="statusDot"></div>
                 <span id="statusText">Initializing...</span>

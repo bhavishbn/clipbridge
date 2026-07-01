@@ -1,13 +1,20 @@
 {
-  "name": "clipbridge-local-broker",
+  "name": "clipbridge",
   "version": "1.0.0",
-  "description": "Local MQTT broker for offline clipboard sync",
-  "main": "local-broker.js",
+  "description": "Seamless P2P clipboard sync between devices",
+  "main": "signaling-server.js",
   "scripts": {
-    "start": "node local-broker.js"
+    "start:signaling": "node signaling-server.js"
   },
   "dependencies": {
-    "aedes": "^0.51.2",
-    "websocket-stream": "^5.5.2"
-  }
+    "ws": "^8.14.2"
+  },
+  "keywords": [
+    "clipboard",
+    "p2p",
+    "webrtc",
+    "sync"
+  ],
+  "author": "",
+  "license": "MIT"
 }
