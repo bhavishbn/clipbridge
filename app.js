@@ -33,13 +33,23 @@ document.addEventListener('DOMContentLoaded', () => {
     // We need a unique client ID so we don't process our own messages
     const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
 
+    let currentMode = 'cloud'; // 'cloud' or 'local'
+
     function initNetwork() {
-        updateStatus('Connecting to Cloud Relay...', false);
-        
+        const brokerURL = currentMode === 'cloud'
+            ? BROKER_URL
+            : `ws://${document.getElementById('brokerIP').value}:${document.getElementById('brokerPort').value}/mqtt`;
+
+        updateStatus(currentMode === 'cloud' ? 'Connecting to Cloud Relay...' : 'Connecting to Local Broker...', false);
+
         // Generate a 5-character room code
         myDeviceId = Math.random().toString(36).substring(2, 7).toUpperCase();
-        
-        client = mqtt.connect(BROKER_URL, {
+
+        if (client) {
+            client.end();
+        }
+
+        client = mqtt.connect(brokerURL, {
             clientId: myClientId,
             clean: true,
             connectTimeout: 10000,
@@ -335,6 +345,29 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('appinstalled', () => {
         installAppBtn.style.display = 'none';
         showNotification('App installed successfully!');
+    });
+
+    // Mode Selector Logic
+    const modeBtns = document.querySelectorAll('.mode-btn');
+    const localConfig = document.getElementById('localConfig');
+
+    modeBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            modeBtns.forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            currentMode = btn.dataset.mode;
+
+            if (currentMode === 'local') {
+                localConfig.classList.remove('hidden');
+            } else {
+                localConfig.classList.add('hidden');
+            }
+
+            // Reconnect with new mode
+            if (isConnected) {
+                initNetwork();
+            }
+        });
     });
 
     // Clipboard Logic

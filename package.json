@@ -1,0 +1,13 @@
+{
+  "name": "clipbridge-local-broker",
+  "version": "1.0.0",
+  "description": "Local MQTT broker for offline clipboard sync",
+  "main": "local-broker.js",
+  "scripts": {
+    "start": "node local-broker.js"
+  },
+  "dependencies": {
+    "aedes": "^0.51.2",
+    "websocket-stream": "^5.5.2"
+  }
+}

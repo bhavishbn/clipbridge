@@ -14,77 +14,77 @@ Ever copied something on your laptop and needed it on your phone? Or found code 
 
 No more typing out long URLs, codes, or addresses manually. Just copy on one device, and it appears on the other!
 
+## Connection Modes
+
+### Cloud Mode (Internet Required)
+- Works from anywhere in the world
+- Uses public MQTT broker
+- No setup needed
+
+### Local Network Mode (No Internet Required)
+- Works without internet
+- All devices must be on same WiFi
+- Requires running local broker on one device
+
 ## How to Use
 
-### Step 1: Start the Server
+### Cloud Mode (Default)
 
-Using ngrok (recommended - works from anywhere):
-```powershell
-.\start-with-ngrok.ps1
+1. Open the app in your browser
+2. Select "☁️ Cloud (Internet)" mode
+3. You'll see your **Device ID** and **QR code**
+4. Connect your phone by scanning QR or entering Device ID
+5. Start syncing!
+
+### Local Network Mode (No Internet)
+
+**Step 1: Install Dependencies**
+```bash
+npm install
 ```
 
-This opens two windows and gives you an HTTPS URL like `https://xxxx.ngrok-free.app`
+**Step 2: Start Local Broker**
+```bash
+node local-broker.js
+```
+This will show your local IP (e.g., 192.168.1.100) and port (8084)
 
-### Step 2: Open on Your Laptop
+**Step 3: Connect Devices**
+1. On all devices, select "🏠 Local Network (No Internet)" mode
+2. Enter the broker IP shown in step 2
+3. Port is 8084 (default)
+4. All devices will connect to your local broker
+5. Start syncing!
 
-1. Open the URL in your browser
-2. You'll see your **Device ID** (5-character code)
-3. A **QR code** will be displayed
-4. Status shows "Waiting for partner..."
-
-### Step 3: Connect Your Phone
-
-**Scan QR Code (Easiest):**
-1. Open your phone's camera or QR scanner
-2. Point at the QR code on your laptop screen
-3. Tap the link that appears
-4. Phone opens Clipbridge and auto-connects
-
-**Or Enter Device ID Manually:**
-1. On your phone, open the same URL
-2. Enter the 5-character Device ID from your laptop
-3. Click "Connect"
-
-### Step 4: Start Syncing
-
-Once connected:
-- Both devices show "Partner Connected" status
-- **Copy any text** on either device
-- It **automatically syncs** to the other device
-- See clipboard history with timestamps
-
-### Step 5: Manual Sync (Optional)
-
-If auto-sync doesn't work:
-1. Copy text on your device
-2. Click "Push Current Clipboard" button
-3. Text is sent to your partner
-
-### Step 6: Disconnect
-
-Click "Disconnect" button to stop syncing and return to waiting for new connections.
+**Important:** All devices must be on the same WiFi network for local mode to work.
 
 ## Features
 
 - Real-time sync via MQTT
 - QR code connection for easy mobile pairing
 - Clipboard history (last 7 items)
+- Image and file clipboard support
+- Download images directly
 - Auto-sync on copy events
 - Connection status with heartbeat monitoring
 - Partner disconnect detection
 - Auto-reconnection on network drops
 - Modern glassmorphism UI
+- PWA support - install as app
 
 ## Troubleshooting
 
-**Phone can't reach the page?**
-- Use ngrok to bypass local network issues
-- Ensure both devices have internet connection
+**Local mode not working?**
+- Ensure all devices are on same WiFi
+- Check firewall allows port 8084
+- Verify broker is running: `node local-broker.js`
+- Use correct IP address shown by broker
 
 **Clipboard sync not working?**
 - Ensure you're using HTTPS (required by browsers)
 - Allow clipboard permissions in browser
 - Verify both devices show "Partner Connected"
+- Use manual sync button after copying from other apps
 
 **Connection drops?**
 - App auto-reconnects - wait a few seconds
