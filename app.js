@@ -101,11 +101,16 @@ document.addEventListener('DOMContentLoaded', () => {
                             return;
                         }
 
-                        // Otherwise it's clipboard text
+                        // Otherwise it's clipboard content (text, image, or file)
                         if (data.payload) {
-                            addToHistory(data.payload, 'received');
-                            writeToClipboard(data.payload);
-                            showNotification('Received clipboard content');
+                            const content = {
+                                type: data.type || 'text',
+                                data: data.payload,
+                                mimeType: data.mimeType || null
+                            };
+                            addToHistory(content, 'received');
+                            writeToClipboard(content);
+                            showNotification(`Received ${content.type}`);
                         }
                     }
                 } catch (e) {
@@ -304,7 +309,59 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Clipboard Logic
-    
+
+    async function readClipboardContent() {
+        try {
+            const clipboardItems = await navigator.clipboard.read();
+            for (const item of clipboardItems) {
+                // Check for images
+                const imageType = item.types.find(type => type.startsWith('image/'));
+                if (imageType) {
+                    const blob = await item.getType(imageType);
+                    const base64 = await blobToBase64(blob);
+                    return {
+                        type: 'image',
+                        data: base64,
+                        mimeType: imageType
+                    };
+                }
+
+                // Check for files
+                const fileType = item.types.find(type => type === 'application/x-webkit-file-list');
+                if (fileType) {
+                    const files = await item.getType(fileType);
+                    // File list is not directly accessible via clipboard in most browsers
+                    // This is a browser limitation
+                    return {
+                        type: 'file',
+                        data: 'File copying not supported in web browsers due to security restrictions'
+                    };
+                }
+            }
+
+            // If no image or file, try text
+            const text = await navigator.clipboard.readText();
+            if (text) {
+                return {
+                    type: 'text',
+                    data: text
+                };
+            }
+        } catch (err) {
+            console.error('Failed to read clipboard:', err);
+        }
+        return null;
+    }
+
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+        });
+    }
+
     syncBtn.addEventListener('click', async () => {
         if (!isConnected || !partnerConnected) {
             showNotification('Not connected to any partner');
@@ -312,11 +369,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         try {
-            const text = await navigator.clipboard.readText();
-            if (text) {
-                sendClipboardData(text);
-                addToHistory(text, 'sent');
-                showNotification('Clipboard synced!');
+            const content = await readClipboardContent();
+            if (content) {
+                sendClipboardData(content);
+                addToHistory(content, 'sent');
+                showNotification(`${content.type.charAt(0).toUpperCase() + content.type.slice(1)} synced!`);
             } else {
                 showNotification('Clipboard is empty');
             }
@@ -330,11 +387,11 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(async () => {
             try {
                 if (isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
-                    const text = await navigator.clipboard.readText();
-                    if (text && (history.length === 0 || history[0].text !== text)) {
-                        sendClipboardData(text);
-                        addToHistory(text, 'sent');
-                        lastClipboardContent = text;
+                    const content = await readClipboardContent();
+                    if (content && (history.length === 0 || history[0].data !== content.data)) {
+                        sendClipboardData(content);
+                        addToHistory(content, 'sent');
+                        lastClipboardContent = content.data;
                     }
                 }
             } catch (err) {
@@ -349,11 +406,11 @@ document.addEventListener('DOMContentLoaded', () => {
         clipboardCheckInterval = setInterval(async () => {
             if (isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
                 try {
-                    const text = await navigator.clipboard.readText();
-                    if (text && text !== lastClipboardContent) {
-                        sendClipboardData(text);
-                        addToHistory(text, 'sent');
-                        lastClipboardContent = text;
+                    const content = await readClipboardContent();
+                    if (content && content.data !== lastClipboardContent) {
+                        sendClipboardData(content);
+                        addToHistory(content, 'sent');
+                        lastClipboardContent = content.data;
                     }
                 } catch (err) {
                     console.warn('Clipboard check failed:', err);
@@ -366,11 +423,11 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('visibilitychange', async () => {
         if (document.visibilityState === 'visible' && isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
             try {
-                const text = await navigator.clipboard.readText();
-                if (text && text !== lastClipboardContent) {
-                    sendClipboardData(text);
-                    addToHistory(text, 'sent');
-                    lastClipboardContent = text;
+                const content = await readClipboardContent();
+                if (content && content.data !== lastClipboardContent) {
+                    sendClipboardData(content);
+                    addToHistory(content, 'sent');
+                    lastClipboardContent = content.data;
                 }
             } catch (err) {
                 console.warn('Clipboard check on visibility change failed:', err);
@@ -385,12 +442,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function sendClipboardData(text) {
+    function sendClipboardData(content) {
         if (isConnected && partnerConnected && activeTopic) {
             const payload = JSON.stringify({
                 sender: myClientId,
-                type: 'text',
-                payload: text
+                type: content.type,
+                payload: content.data,
+                mimeType: content.mimeType || null
             });
             client.publish(activeTopic, payload, { qos: 1 });
         } else {
@@ -398,21 +456,53 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    async function writeToClipboard(text) {
+    async function writeToClipboard(content) {
         try {
-            await navigator.clipboard.writeText(text);
+            if (content.type === 'text') {
+                await navigator.clipboard.writeText(content.data);
+            } else if (content.type === 'image') {
+                const blob = await base64ToBlob(content.data, content.mimeType);
+                await navigator.clipboard.write([
+                    new ClipboardItem({
+                        [content.mimeType]: blob
+                    })
+                ]);
+            } else if (content.type === 'file') {
+                showNotification('File copying not supported in web browsers');
+                return;
+            }
         } catch (err) {
             console.error('Failed to write to clipboard:', err);
             showNotification('Failed to write to clipboard. Check permissions.');
         }
     }
 
+    function base64ToBlob(base64, mimeType) {
+        const byteCharacters = atob(base64.split(',')[1]);
+        const byteArrays = [];
+        const sliceSize = 512;
+
+        for (let offset = 0; offset < byteCharacters.length; offset += sliceSize) {
+            const slice = byteCharacters.slice(offset, offset + sliceSize);
+            const byteNumbers = new Array(slice.length);
+            for (let i = 0; i < slice.length; i++) {
+                byteNumbers[i] = byteCharacters.charCodeAt(i);
+            }
+            const byteArray = new Uint8Array(byteNumbers);
+            byteArrays.push(byteArray);
+        }
+
+        return new Blob(byteArrays, { type: mimeType });
+    }
+
     // History Stack Logic
-    function addToHistory(text, direction) {
-        if (history.length > 0 && history[0].text === text) return;
+    function addToHistory(content, direction) {
+        if (history.length > 0 && history[0].data === content.data) return;
 
         const item = {
-            text: text,
+            type: content.type,
+            data: content.data,
+            mimeType: content.mimeType || null,
             direction: direction,
             timestamp: new Date()
         };
@@ -435,39 +525,61 @@ document.addEventListener('DOMContentLoaded', () => {
         history.forEach((item, index) => {
             const el = document.createElement('div');
             el.className = 'history-item';
-            
+
             const timeStr = item.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
             const dirIcon = item.direction === 'sent'
                 ? '<span style="color: var(--primary);">↑ Sent</span>'
                 : '<span style="color: var(--success);">↓ Received</span>';
 
-            const lines = item.text.split('\n');
-            const lineCount = lines.length;
-            const isLong = lineCount > 3 || item.text.length > 200;
-            const isMultiline = lineCount > 1;
+            const typeBadge = `<span class="type-badge">${item.type.charAt(0).toUpperCase() + item.type.slice(1)}</span>`;
 
-            // Create display text (truncated if long)
-            let displayText = escapeHtml(item.text);
-            let showExpandBtn = false;
+            let contentHtml = '';
 
-            if (isLong) {
-                const previewLines = lines.slice(0, 2).join('\n');
-                displayText = escapeHtml(previewLines);
-                if (item.text.length > 200) {
-                    displayText = displayText.substring(0, 200) + '...';
+            if (item.type === 'image') {
+                contentHtml = `
+                    <div class="history-image">
+                        <img src="${item.data}" alt="Clipboard image" />
+                    </div>
+                `;
+            } else if (item.type === 'file') {
+                contentHtml = `
+                    <div class="history-file">
+                        <span>📁 ${item.data}</span>
+                    </div>
+                `;
+            } else {
+                // Text content
+                const lines = item.data.split('\n');
+                const lineCount = lines.length;
+                const isLong = lineCount > 3 || item.data.length > 200;
+                const isMultiline = lineCount > 1;
+
+                let displayText = escapeHtml(item.data);
+                let showExpandBtn = false;
+
+                if (isLong) {
+                    const previewLines = lines.slice(0, 2).join('\n');
+                    displayText = escapeHtml(previewLines);
+                    if (item.data.length > 200) {
+                        displayText = displayText.substring(0, 200) + '...';
+                    }
+                    showExpandBtn = true;
                 }
-                showExpandBtn = true;
-            }
 
-            const lineCountBadge = isMultiline 
-                ? `<span class="line-count-badge">${lineCount} lines</span>` 
-                : '';
+                const lineCountBadge = isMultiline
+                    ? `<span class="line-count-badge">${lineCount} lines</span>`
+                    : '';
+
+                contentHtml = `
+                    <div class="history-text ${showExpandBtn ? 'truncated' : ''}" data-full-text="${escapeHtml(item.data)}">${displayText}</div>
+                    ${showExpandBtn ? `<button class="expand-btn" data-index="${index}">Show more</button>` : ''}
+                `;
+            }
 
             el.innerHTML = `
                 <div class="history-content">
-                    <div class="history-text ${showExpandBtn ? 'truncated' : ''}" data-full-text="${escapeHtml(item.text)}">${displayText}</div>
-                    <div class="history-time">${dirIcon} • ${timeStr} ${lineCountBadge}</div>
-                    ${showExpandBtn ? `<button class="expand-btn" data-index="${index}">Show more</button>` : ''}
+                    ${contentHtml}
+                    <div class="history-time">${dirIcon} • ${timeStr} ${typeBadge}</div>
                 </div>
                 <div class="history-actions">
                     <button class="icon-btn copy-item-btn" title="Copy to clipboard" data-index="${index}">
@@ -481,7 +593,12 @@ document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('.copy-item-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const index = e.currentTarget.getAttribute('data-index');
-                writeToClipboard(history[index].text);
+                const item = history[index];
+                writeToClipboard({
+                    type: item.type,
+                    data: item.data,
+                    mimeType: item.mimeType
+                });
 
                 const svg = e.currentTarget.querySelector('svg');
                 svg.innerHTML = '<polyline points="20 6 9 17 4 12"></polyline>';

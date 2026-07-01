@@ -407,6 +407,40 @@ button {
     margin-left: 8px;
 }
 
+.type-badge {
+    background: rgba(16, 185, 129, 0.2);
+    color: #6ee7b7;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    margin-left: 8px;
+}
+
+.history-image {
+    margin-bottom: 8px;
+}
+
+.history-image img {
+    max-width: 100%;
+    max-height: 200px;
+    border-radius: 8px;
+    object-fit: contain;
+}
+
+.history-file {
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 8px;
+}
+
+.history-file span {
+    color: var(--text-muted);
+    font-size: 0.9rem;
+}
+
 .expand-btn {
     background: transparent;
     border: none;
