@@ -308,6 +308,35 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 3000);
     }
 
+    // PWA Installation Logic
+    let deferredPrompt;
+    const installAppBtn = document.getElementById('installAppBtn');
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        installAppBtn.style.display = 'inline-block';
+    });
+
+    installAppBtn.addEventListener('click', async () => {
+        if (deferredPrompt) {
+            deferredPrompt.prompt();
+            const { outcome } = await deferredPrompt.userChoice;
+            if (outcome === 'accepted') {
+                installAppBtn.style.display = 'none';
+                showNotification('App installed successfully!');
+            } else {
+                showNotification('App installation cancelled');
+            }
+            deferredPrompt = null;
+        }
+    });
+
+    window.addEventListener('appinstalled', () => {
+        installAppBtn.style.display = 'none';
+        showNotification('App installed successfully!');
+    });
+
     // Clipboard Logic
 
     async function readClipboardContent() {

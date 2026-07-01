@@ -4,10 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Clipbridge - Seamless P2P Clipboard</title>
+    <meta name="description" content="Seamlessly sync your clipboard between devices using a web-based interface.">
+    <meta name="theme-color" content="#8b5cf6">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
+    <link rel="manifest" href="manifest.json">
     <!-- QR Code Generator CDN -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <!-- MQTT for Cloud Relay Connection -->
@@ -60,6 +63,7 @@
             <div class="panel-header">
                 <h2>Clipboard History</h2>
                 <div class="controls">
+                    <button id="installAppBtn" class="secondary-btn" style="display: none;">📱 Install App</button>
                     <button id="syncBtn" class="primary-btn">📋 Sync Clipboard</button>
                     <button id="disconnectBtn" class="danger-btn">Disconnect</button>
                 </div>
