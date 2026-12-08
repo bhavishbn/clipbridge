@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>Clipbridge - Encrypted P2P Clipboard</title>
     <meta name="description" content="Seamlessly sync your clipboard between devices using end-to-end encrypted messaging.">
     <meta name="theme-color" content="#8b5cf6">
@@ -12,8 +12,10 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="assets/icon-192.png">
     <link rel="manifest" href="manifest.json">
     <script src="vendor/qrcode.min.js"></script>
+    <script src="vendor/jsQR.js"></script>
     <script src="vendor/mqtt.min.js"></script>
     <script src="security.js"></script>
 </head>
@@ -28,6 +30,14 @@
             <h1>Clipbridge <span class="badge">E2EE</span></h1>
             <p>End-to-end encrypted clipboard sync between two verified devices.</p>
         </header>
+
+        <div id="sharedBanner" class="shared-banner hidden">
+            <p id="sharedBannerText">Shared item ready to send once connected.</p>
+            <div class="shared-banner-actions">
+                <button id="sendSharedBtn" class="primary-btn" type="button">Send Shared Item</button>
+                <button id="discardSharedBtn" class="secondary-btn" type="button">Discard</button>
+            </div>
+        </div>
 
         <section class="connection-panel" id="connectionPanel">
             <div class="status-indicator">
@@ -66,7 +76,13 @@
                     <div id="scannerPanel" class="scanner-panel hidden">
                         <video id="scannerVideo" playsinline></video>
                         <p id="scannerHint" class="hint">Point your camera at the other device's QR code.</p>
-                        <button id="stopScanBtn" class="secondary-btn" type="button">Stop scanning</button>
+                        <div class="scanner-actions">
+                            <label class="secondary-btn file-btn" for="qrImageInput">
+                                Scan QR Image
+                                <input type="file" id="qrImageInput" accept="image/*" class="hidden">
+                            </label>
+                            <button id="stopScanBtn" class="secondary-btn" type="button">Stop scanning</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -92,9 +108,14 @@
                     <button id="downloadAppBtn" class="secondary-btn" type="button">💻 Download Desktop App</button>
                     <button id="installAppBtn" class="secondary-btn hidden" type="button">📱 Install App</button>
                     <button id="pauseSyncBtn" class="secondary-btn" type="button">Pause Sync</button>
-                    <button id="syncBtn" class="primary-btn" type="button">📋 Sync Clipboard</button>
+                    <button id="syncBtn" class="primary-btn" type="button">📋 Send Clipboard</button>
+                    <button id="copyLatestBtn" class="secondary-btn" type="button" disabled>Copy Latest</button>
                     <button id="disconnectBtn" class="danger-btn" type="button">Disconnect</button>
                 </div>
+            </div>
+            <div class="quick-send-row">
+                <textarea id="quickSendInput" rows="2" placeholder="Paste or type text/link here to send in one tap (ideal on mobile)..."></textarea>
+                <button id="quickSendBtn" class="secondary-btn" type="button">Send Text</button>
             </div>
             <div class="sync-controls-bar">
                 <label class="toggle-label" for="autoSendToggle">
@@ -103,7 +124,7 @@
                 </label>
             </div>
             <div class="sync-hint">
-                <p>🔒 End-to-end encrypted. Click "Sync Clipboard" to send, or enable opt-in auto-send above.</p>
+                <p id="syncHintText">🔒 Browsers restrict background clipboard access (especially on mobile). Tap "Send Clipboard" or paste above to send, and tap "Copy" on received items.</p>
             </div>
             <div class="history-stack" id="historyStack">
                 <!-- Items will be injected here via safe DOM methods -->

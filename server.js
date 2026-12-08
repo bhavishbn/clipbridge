@@ -12,10 +12,15 @@ const PUBLIC_FILES = new Map([
     ['/styles.css', 'styles.css'],
     ['/app.js', 'app.js'],
     ['/security.js', 'security.js'],
+    ['/sw.js', 'sw.js'],
     ['/manifest.json', 'manifest.json'],
     ['/assets/icon.svg', 'assets/icon.svg'],
+    ['/assets/icon-192.png', 'assets/icon-192.png'],
+    ['/assets/icon-512.png', 'assets/icon-512.png'],
+    ['/assets/icon-maskable-512.png', 'assets/icon-maskable-512.png'],
     ['/vendor/mqtt.min.js', 'vendor/mqtt.min.js'],
-    ['/vendor/qrcode.min.js', 'vendor/qrcode.min.js']
+    ['/vendor/qrcode.min.js', 'vendor/qrcode.min.js'],
+    ['/vendor/jsQR.js', 'vendor/jsQR.js']
 ]);
 
 const MIME_TYPES = {
@@ -39,7 +44,7 @@ const CSP_HEADER = [
     "connect-src 'self' wss://broker.emqx.io:8084",
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'none'",
+    "form-action 'self'",
     "frame-ancestors 'none'"
 ].join('; ');
 

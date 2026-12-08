@@ -6,18 +6,23 @@ param(
 $rootPath = [System.IO.Path]::GetFullPath((Get-Location).Path)
 
 $publicFiles = @{
-    "/"                     = @{ File = "index.html";            Mime = "text/html; charset=utf-8" }
-    "/index.html"           = @{ File = "index.html";            Mime = "text/html; charset=utf-8" }
-    "/styles.css"           = @{ File = "styles.css";            Mime = "text/css; charset=utf-8" }
-    "/app.js"               = @{ File = "app.js";                Mime = "application/javascript; charset=utf-8" }
-    "/security.js"          = @{ File = "security.js";           Mime = "application/javascript; charset=utf-8" }
-    "/manifest.json"        = @{ File = "manifest.json";         Mime = "application/json; charset=utf-8" }
-    "/assets/icon.svg"      = @{ File = "assets\icon.svg";       Mime = "image/svg+xml" }
-    "/vendor/mqtt.min.js"   = @{ File = "vendor\mqtt.min.js";    Mime = "application/javascript; charset=utf-8" }
-    "/vendor/qrcode.min.js" = @{ File = "vendor\qrcode.min.js";  Mime = "application/javascript; charset=utf-8" }
+    "/"                            = @{ File = "index.html";                  Mime = "text/html; charset=utf-8" }
+    "/index.html"                  = @{ File = "index.html";                  Mime = "text/html; charset=utf-8" }
+    "/styles.css"                  = @{ File = "styles.css";                  Mime = "text/css; charset=utf-8" }
+    "/app.js"                      = @{ File = "app.js";                      Mime = "application/javascript; charset=utf-8" }
+    "/security.js"                 = @{ File = "security.js";                 Mime = "application/javascript; charset=utf-8" }
+    "/sw.js"                       = @{ File = "sw.js";                       Mime = "application/javascript; charset=utf-8" }
+    "/manifest.json"               = @{ File = "manifest.json";               Mime = "application/json; charset=utf-8" }
+    "/assets/icon.svg"             = @{ File = "assets\icon.svg";             Mime = "image/svg+xml" }
+    "/assets/icon-192.png"         = @{ File = "assets\icon-192.png";         Mime = "image/png" }
+    "/assets/icon-512.png"         = @{ File = "assets\icon-512.png";         Mime = "image/png" }
+    "/assets/icon-maskable-512.png"= @{ File = "assets\icon-maskable-512.png";Mime = "image/png" }
+    "/vendor/mqtt.min.js"          = @{ File = "vendor\mqtt.min.js";          Mime = "application/javascript; charset=utf-8" }
+    "/vendor/qrcode.min.js"        = @{ File = "vendor\qrcode.min.js";        Mime = "application/javascript; charset=utf-8" }
+    "/vendor/jsQR.js"              = @{ File = "vendor\jsQR.js";              Mime = "application/javascript; charset=utf-8" }
 }
 
-$cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+$cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 # Get the local IPv4 address
 $ipAddress = (Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias Wi-Fi -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress -First 1)

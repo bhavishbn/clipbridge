@@ -20,6 +20,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const scannerPanel = document.getElementById('scannerPanel');
     const scannerVideo = document.getElementById('scannerVideo');
     const scannerHint = document.getElementById('scannerHint');
+    const qrImageInput = document.getElementById('qrImageInput');
+
+    const sharedBanner = document.getElementById('sharedBanner');
+    const sharedBannerText = document.getElementById('sharedBannerText');
+    const sendSharedBtn = document.getElementById('sendSharedBtn');
+    const discardSharedBtn = document.getElementById('discardSharedBtn');
 
     const pairingContainer = document.getElementById('pairingContainer');
     const verificationPanel = document.getElementById('verificationPanel');
@@ -39,7 +45,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const pauseSyncBtn = document.getElementById('pauseSyncBtn');
     const autoSendToggle = document.getElementById('autoSendToggle');
     const syncBtn = document.getElementById('syncBtn');
+    const copyLatestBtn = document.getElementById('copyLatestBtn');
     const disconnectBtn = document.getElementById('disconnectBtn');
+    const quickSendInput = document.getElementById('quickSendInput');
+    const quickSendBtn = document.getElementById('quickSendBtn');
+    const syncHintText = document.getElementById('syncHintText');
 
     // Constants
     const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
@@ -84,6 +94,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let clipboardReadInProgress = false;
     let cameraStream = null;
     let scanFrame = null;
+    let scannerCanvas = null;
+    let pendingSharedItem = null;
 
     function getDeviceLabel() {
         if (desktopApi) {
@@ -160,11 +172,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function consumeInitialUrlParams() {
-        if (window.location.search && window.location.search.includes('connect=')) {
+        const search = window.location.search || '';
+        if (search.includes('connect=')) {
             showNotification('Legacy ?connect= links are disabled. Use a secure #k= link or 256-bit code.');
             stripUrlSecret();
             return;
         }
+        const hasShareFlag = new URLSearchParams(search).get('shared') === '1';
         if (window.location.hash && window.location.hash.includes('k=')) {
             try {
                 const parsed = sec.parsePairingInput(window.location.hash);
@@ -175,8 +189,95 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 stripUrlSecret();
             }
+        } else if (hasShareFlag) {
+            stripUrlSecret();
+        }
+        if (hasShareFlag) {
+            consumePendingShare();
         }
     }
+
+    async function registerServiceWorker() {
+        if (desktopApi || !('serviceWorker' in navigator)) return;
+        const isAllowedOrigin =
+            window.location.protocol === 'https:' ||
+            window.location.hostname === 'localhost' ||
+            window.location.hostname === '127.0.0.1';
+        if (!isAllowedOrigin) return;
+
+        try {
+            await navigator.serviceWorker.register('./sw.js', { scope: './' });
+        } catch (_err) {
+            // Non-fatal if SW blocked by browser settings
+        }
+    }
+
+    async function consumePendingShare() {
+        if (!('serviceWorker' in navigator)) return;
+        try {
+            const reg = await navigator.serviceWorker.ready;
+            const sw = reg.active || navigator.serviceWorker.controller;
+            if (!sw) return;
+
+            const item = await new Promise((resolve) => {
+                const channel = new MessageChannel();
+                const timer = setTimeout(() => resolve(null), 3000);
+                channel.port1.onmessage = (ev) => {
+                    clearTimeout(timer);
+                    resolve(ev.data || null);
+                };
+                sw.postMessage({ type: 'consume-share' }, [channel.port2]);
+            });
+
+            if (!item) return;
+            if (item.error) {
+                showNotification(item.error);
+                return;
+            }
+            if (item.type === 'text' || item.type === 'image') {
+                pendingSharedItem = {
+                    type: item.type,
+                    data: item.data,
+                    mimeType: item.mimeType || null
+                };
+                if (item.type === 'image') {
+                    sharedBannerText.textContent = 'Shared image ready to send.';
+                } else {
+                    const snippet = item.data.length > 80 ? item.data.slice(0, 80) + '...' : item.data;
+                    sharedBannerText.textContent = `Shared text ready: "${snippet}"`;
+                }
+                sharedBanner.classList.remove('hidden');
+            }
+        } catch (_err) {
+            // Ignore share consumption failure
+        }
+    }
+
+    sendSharedBtn.addEventListener('click', async () => {
+        if (!pendingSharedItem) return;
+        if (syncPaused) {
+            showNotification('Sync is paused. Resume sync to send.');
+            return;
+        }
+        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+            showNotification('Pair with a device first, then tap Send Shared Item.');
+            return;
+        }
+        if (await sendClipboardData(pendingSharedItem)) {
+            if (pendingSharedItem.type === 'image') {
+                lastImageVisualKey = await computeImageVisualKey(pendingSharedItem.data);
+            }
+            addToHistory(pendingSharedItem, 'sent');
+            showNotification('Shared item encrypted and sent!');
+            pendingSharedItem = null;
+            sharedBanner.classList.add('hidden');
+        }
+    });
+
+    discardSharedBtn.addEventListener('click', () => {
+        pendingSharedItem = null;
+        sharedBanner.classList.add('hidden');
+    });
 
     function subscribeTopic(topic, force = false) {
         return new Promise((resolve, reject) => {
@@ -630,6 +731,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function initNetwork() {
+        if (syncHintText) {
+            syncHintText.textContent = desktopApi
+                ? '🔒 Desktop app supports background clipboard sync when Auto-send is enabled, or click Send Clipboard anytime.'
+                : '🔒 Browsers restrict background clipboard access (especially on mobile). Tap "Send Clipboard" or paste above to send, and tap "Copy" on received items.';
+        }
+        registerServiceWorker();
         consumeInitialUrlParams();
         updateStatus('Connecting to Encrypted Relay...', false);
 
@@ -773,10 +880,59 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // QR Scanner
+    // QR Scanner (native BarcodeDetector with jsQR fallback + image upload)
+    async function decodeQrFromImageSource(source, width, height, nativeDetector) {
+        if (nativeDetector) {
+            try {
+                const codes = await nativeDetector.detect(source);
+                if (codes.length && codes[0].rawValue) {
+                    return codes[0].rawValue;
+                }
+            } catch (_err) {
+                // Fall back to jsQR below
+            }
+        }
+        if (typeof window.jsQR === 'function' && width > 0 && height > 0) {
+            if (!scannerCanvas) {
+                scannerCanvas = document.createElement('canvas');
+            }
+            const maxDim = 960;
+            const scale = Math.min(1, maxDim / Math.max(width, height));
+            const w = Math.max(1, Math.round(width * scale));
+            const h = Math.max(1, Math.round(height * scale));
+            scannerCanvas.width = w;
+            scannerCanvas.height = h;
+            const ctx = scannerCanvas.getContext('2d', { willReadFrequently: true });
+            if (ctx) {
+                ctx.drawImage(source, 0, 0, w, h);
+                const imgData = ctx.getImageData(0, 0, w, h);
+                const decoded = window.jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+                if (decoded && decoded.data) {
+                    return decoded.data;
+                }
+            }
+        }
+        return null;
+    }
+
+    async function handleDecodedQrText(scanned) {
+        try {
+            const parsed = sec.parsePairingInput(scanned);
+            targetPeerIdInput.value = parsed.pairingCode;
+            stopScanner();
+            await startGuestPairing(parsed.pairingCode);
+            return true;
+        } catch (_e) {
+            scannerHint.textContent = 'That QR code is not a valid Clipbridge pairing link.';
+            return false;
+        }
+    }
+
     async function startScanner() {
-        if (!('BarcodeDetector' in window)) {
-            scannerHint.textContent = 'This browser does not support camera QR scanning. Paste the #k= link or pairing code.';
+        const hasNative = 'BarcodeDetector' in window;
+        const hasFallback = typeof window.jsQR === 'function';
+        if (!hasNative && !hasFallback) {
+            scannerHint.textContent = 'QR scanning is unavailable here. Paste the #k= link or pairing code.';
             scannerPanel.classList.remove('hidden');
             return;
         }
@@ -784,35 +940,59 @@ document.addEventListener('DOMContentLoaded', () => {
             cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
             scannerVideo.srcObject = cameraStream;
             scannerPanel.classList.remove('hidden');
-            scannerHint.textContent = 'Point your camera at the other device’s QR code.';
+            scannerHint.textContent = hasNative
+                ? 'Point your camera at the other device’s QR code.'
+                : 'Point your camera at the QR code (using compatibility scanner), or choose Scan QR Image.';
             await scannerVideo.play();
-            const detector = new BarcodeDetector({ formats: ['qr_code'] });
+            const nativeDetector = hasNative ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
             const scan = async () => {
                 if (!cameraStream) return;
-                try {
-                    const codes = await detector.detect(scannerVideo);
-                    if (codes.length) {
-                        const scanned = codes[0].rawValue;
-                        try {
-                            const parsed = sec.parsePairingInput(scanned);
-                            targetPeerIdInput.value = parsed.pairingCode;
-                            stopScanner();
-                            await startGuestPairing(parsed.pairingCode);
-                            return;
-                        } catch (_e) {
-                            scannerHint.textContent = 'That QR code is not a valid Clipbridge pairing link.';
-                        }
+                if (scannerVideo.readyState >= 2 && scannerVideo.videoWidth > 0) {
+                    const rawValue = await decodeQrFromImageSource(
+                        scannerVideo,
+                        scannerVideo.videoWidth,
+                        scannerVideo.videoHeight,
+                        nativeDetector
+                    );
+                    if (rawValue && await handleDecodedQrText(rawValue)) {
+                        return;
                     }
-                } catch (_err) {
-                    // Continue scanning next frame
                 }
                 scanFrame = requestAnimationFrame(scan);
             };
             scanFrame = requestAnimationFrame(scan);
         } catch (_err) {
-            scannerHint.textContent = 'Could not open camera. Allow camera access or paste the pairing link.';
+            scannerHint.textContent = 'Could not open camera. Use Scan QR Image or paste the #k= pairing link.';
             scannerPanel.classList.remove('hidden');
         }
+    }
+
+    if (qrImageInput) {
+        qrImageInput.addEventListener('change', async (ev) => {
+            const file = ev.target.files && ev.target.files[0];
+            qrImageInput.value = '';
+            if (!file) return;
+            const objectUrl = URL.createObjectURL(file);
+            try {
+                const img = new Image();
+                await new Promise((resolve, reject) => {
+                    img.onload = resolve;
+                    img.onerror = reject;
+                    img.src = objectUrl;
+                });
+                const nativeDetector = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+                const rawValue = await decodeQrFromImageSource(img, img.naturalWidth, img.naturalHeight, nativeDetector);
+                if (!rawValue) {
+                    scannerHint.textContent = 'No QR code found in that image.';
+                    return;
+                }
+                await handleDecodedQrText(rawValue);
+            } catch (_err) {
+                scannerHint.textContent = 'Could not read QR code from that image.';
+            } finally {
+                URL.revokeObjectURL(objectUrl);
+            }
+        });
     }
 
     function stopScanner() {
@@ -1165,10 +1345,41 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } catch (err) {
             if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
-                showNotification('Clipboard access denied. Check browser permissions.');
+                showNotification('Clipboard access denied. Paste into the box below to send.');
             } else {
                 showNotification((err && err.message) || 'Failed to read clipboard');
             }
+        }
+    });
+
+    copyLatestBtn.addEventListener('click', async () => {
+        if (history.length === 0) return;
+        await writeToClipboard({
+            type: history[0].type,
+            data: history[0].data,
+            mimeType: history[0].mimeType
+        });
+    });
+
+    quickSendBtn.addEventListener('click', async () => {
+        const text = quickSendInput.value;
+        if (!text) {
+            showNotification('Paste or type text to send');
+            return;
+        }
+        if (syncPaused) {
+            showNotification('Sync is paused. Resume sync to send.');
+            return;
+        }
+        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+            showNotification('Not connected to verified partner');
+            return;
+        }
+        const content = { type: 'text', data: text, mimeType: null };
+        if (await sendClipboardData(content)) {
+            quickSendInput.value = '';
+            addToHistory(content, 'sent');
+            showNotification('Text encrypted and sent!');
         }
     });
 
@@ -1402,6 +1613,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderHistory() {
         clearElement(historyStack);
+        copyLatestBtn.disabled = history.length === 0;
 
         if (history.length === 0) {
             const empty = document.createElement('div');

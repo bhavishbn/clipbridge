@@ -332,6 +332,70 @@ header p {
     color: var(--success);
 }
 
+.scanner-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+.file-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-family);
+    font-weight: 600;
+    border-radius: 8px;
+    padding: 12px 20px;
+    cursor: pointer;
+}
+
+.shared-banner {
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.shared-banner-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.quick-send-row {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 12px;
+    align-items: stretch;
+}
+
+.quick-send-row textarea {
+    flex: 1;
+    min-height: 54px;
+    resize: vertical;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: white;
+    font-family: var(--font-family);
+    font-size: 0.9rem;
+}
+
+.quick-send-row textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .divider {
     display: flex;
     align-items: center;
@@ -817,6 +881,9 @@ button {
         width: 100%;
         display: grid;
         grid-template-columns: 1fr 1fr;
+    }
+    .quick-send-row {
+        flex-direction: column;
     }
     .notification {
         right: 50%;

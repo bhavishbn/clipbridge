@@ -83,3 +83,31 @@ test('Phase 2 assets/icon.png exists as valid PNG and Electron watches focused +
     assert.ok(preloadJs.includes('hostedWebUrl'));
     assert.ok(preloadJs.includes('https://bhavishbn.github.io/clipbridge/'));
 });
+
+test('Phase 3 PWA manifest, real PNG icons, service worker, and jsQR fallback are configured for subpaths', () => {
+    const manifest = JSON.parse(read('manifest.json'));
+    assert.equal(manifest.start_url, './');
+    assert.equal(manifest.scope, './');
+    assert.equal(manifest.id, './');
+    assert.ok(manifest.share_target);
+    assert.equal(manifest.share_target.method, 'POST');
+    assert.equal(manifest.share_target.action, './share-target');
+
+    const icon192 = manifest.icons.find((i) => i.sizes === '192x192' && i.type === 'image/png');
+    const icon512 = manifest.icons.find((i) => i.sizes === '512x512' && i.type === 'image/png' && i.purpose === 'any');
+    const iconMask = manifest.icons.find((i) => i.sizes === '512x512' && i.type === 'image/png' && i.purpose === 'maskable');
+    assert.ok(icon192 && icon512 && iconMask, 'manifest must list real 192, 512, and maskable PNG icons');
+
+    for (const iconPath of [icon192.src, icon512.src, iconMask.src]) {
+        const bytes = fs.readFileSync(path.join(ROOT_DIR, iconPath));
+        assert.deepEqual(Array.from(bytes.subarray(0, 8)), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
+
+    const html = read('index.html');
+    assert.ok(html.includes('src="vendor/jsQR.js"'));
+    assert.ok(read('sw.js').includes("CACHE_NAME = 'clipbridge-shell-v1'"));
+    const deployYml = read('.github/workflows/deploy.yml');
+    assert.ok(deployYml.includes('sw.js'));
+    assert.ok(deployYml.includes('jsQR.js'));
+    assert.ok(deployYml.includes('icon-maskable-512.png'));
+});
