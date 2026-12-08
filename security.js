@@ -1244,7 +1244,7 @@
                     if (pending.localConfirmed) {
                         return finalizePairedSession();
                     }
-                    return { event: 'remote_confirmed' };
+                    return { event: 'remote_confirmed', peerIdentity: pending.peerIdentity || null };
                 }
 
                 if (phase !== 'paired') {
@@ -1578,7 +1578,7 @@
                             peerIdentity: session.peerIdentity || null
                         };
                     }
-                    return { event: 'remote_confirmed' };
+                    return { event: 'remote_confirmed', peerIdentity: session.peerIdentity || null };
                 }
 
                 if (phase !== 'paired') {

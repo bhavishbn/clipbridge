@@ -482,3 +482,111 @@ test('broker URL validator allows wss:// and localhost ws:// while blocking remo
     assert.throws(() => sec.validateBrokerUrl('ws://broker.emqx.io:8083/mqtt'), /Insecure ws:\/\//);
     assert.throws(() => sec.validateBrokerUrl('https://evil.example/'), /must use wss:\/\//);
 });
+
+test('revoked device cannot send on retired session, reuse retired pairing code, or spoof prior ECDSA trust', async () => {
+    const idHost = await sec.generateIdentityKeyPair();
+    const idGuest = await sec.generateIdentityKeyPair();
+    const host = sec.createHostController({ deviceLabel: 'Host', identityKeyPair: idHost });
+    const init1 = await host.rotatePairing('init');
+    const guest = await sec.createGuestController({ pairingInput: init1.pairingCode, deviceLabel: 'TrustedGuest', identityKeyPair: idGuest });
+
+    const { sessionTopic: oldSessionTopic } = await performHandshake(host, guest);
+
+    // Host revokes & disconnects the trusted device -> rotates pairing secret and wipes session keys/guards
+    const revoked = await host.disconnect();
+    assert.equal(host.getPhase(), 'waiting');
+    assert.notEqual(revoked.rotated.pairingCode, init1.pairingCode);
+    assert.notEqual(revoked.rotated.pairingTopic, init1.pairingTopic);
+
+    // 1. Revoked peer attempts to continue sending clipboard data over the retired session topic
+    const staleClip = await guest.sendSessionMessage({
+        v: sec.PROTOCOL_VERSION,
+        type: 'text',
+        payload: 'post-revoke-exfil'
+    });
+    const hostAfterRevoke = await host.handleMessage(oldSessionTopic, staleClip.envelopeJson);
+    assert.equal(hostAfterRevoke.event, 'unknown_topic');
+
+    // 2. Revoked peer attempts to re-initiate pairing using the retired pairing code
+    const staleGuest = await sec.createGuestController({ pairingInput: init1.pairingCode, deviceLabel: 'StaleGuest', identityKeyPair: idGuest });
+    const staleHello = await staleGuest.startHandshake();
+    assert.equal((await host.handleMessage(staleHello.topic, staleHello.envelopeJson)).event, 'unknown_topic');
+
+    // 3. Guest processing host's disconnect packet transitions cleanly out of paired state and blocks sends
+    const guestDisc = await guest.handleMessage(revoked.disconnectPacket.topic, revoked.disconnectPacket.envelopeJson);
+    assert.equal(guestDisc.event, 'partner_disconnected');
+    await assert.rejects(() => guest.sendSessionMessage({ v: 1, type: 'text', payload: 'blocked' }), /not paired/);
+
+    // 4. Even in a brand-new session, replaying an ECDSA signature signed for session 1 cannot pass session 2 verification
+    const init2 = host.getPairingInfo();
+    const freshGuest = await sec.createGuestController({ pairingInput: init2.pairingCode, deviceLabel: 'Guest2', identityKeyPair: idGuest });
+    const h2 = await freshGuest.startHandshake();
+    const c2 = await host.handleMessage(h2.topic, h2.envelopeJson);
+    const r2 = await freshGuest.handleMessage(c2.challengePacket.topic, c2.challengePacket.envelopeJson);
+    await host.handleMessage(r2.revealPacket.topic, r2.revealPacket.envelopeJson);
+    const stolenSigValidForSession2 = await sec.verifyIdentityProof(
+        idGuest.publicSpki,
+        'b'.repeat(64),
+        await sec.signIdentityProof(idGuest.privateKey, 'a'.repeat(64))
+    );
+    assert.equal(stolenSigValidForSession2, false);
+});
+
+test('replayed reconnect packets (lwt_register, heartbeat, lwt_offline, and pair_confirm) are rejected', async () => {
+    const idHost = await sec.generateIdentityKeyPair();
+    const idGuest = await sec.generateIdentityKeyPair();
+    const host = sec.createHostController({ deviceLabel: 'Host', identityKeyPair: idHost });
+    const init = await host.rotatePairing('init');
+    const guest = await sec.createGuestController({ pairingInput: init.pairingCode, deviceLabel: 'Guest', identityKeyPair: idGuest });
+
+    const hello = await guest.startHandshake();
+    const chal = await host.handleMessage(hello.topic, hello.envelopeJson);
+    const rev = await guest.handleMessage(chal.challengePacket.topic, chal.challengePacket.envelopeJson);
+    await host.handleMessage(rev.revealPacket.topic, rev.revealPacket.envelopeJson);
+
+    const gConf = await guest.confirmSasMatch();
+    const hConf = await host.confirmSasMatch();
+    await host.handleMessage(gConf.confirmPacket.topic, gConf.confirmPacket.envelopeJson);
+    await guest.handleMessage(hConf.confirmPacket.topic, hConf.confirmPacket.envelopeJson);
+
+    // Register initial LWT (seq=2) and send initial heartbeat (seq=3)
+    const guestLwt = await sec.createLwtRecord();
+    const lwtReg1 = await guest.sendSessionMessage({
+        v: sec.PROTOCOL_VERSION,
+        type: 'lwt_register',
+        lwtTopic: guestLwt.lwtTopic,
+        lwtSid: guestLwt.lwtSid,
+        lwtSenderId: guestLwt.lwtSenderId,
+        lwtKeyB64: guestLwt.lwtKeyB64
+    });
+    const lwtReg1Res = await host.handleMessage(lwtReg1.topic, lwtReg1.envelopeJson);
+    assert.equal(lwtReg1Res.message.type, 'lwt_register');
+    const lwtVerifier = await sec.createLwtVerifier(lwtReg1Res.message);
+
+    const hb1 = await guest.sendSessionMessage({ v: sec.PROTOCOL_VERSION, type: 'heartbeat' });
+    assert.equal((await host.handleMessage(hb1.topic, hb1.envelopeJson)).message.type, 'heartbeat');
+
+    // Simulate broker LWT firing when guest drops, then replaying LWT while offline must fail
+    assert.equal(await lwtVerifier.verifyOfflineEnvelope(guestLwt.willEnvelopeJson), true);
+    await assert.rejects(() => lwtVerifier.verifyOfflineEnvelope(guestLwt.willEnvelopeJson), /replay/);
+
+    // Guest reconnects cleanly with higher sequence numbers (seq=4, seq=5) and re-registers LWT + heartbeat
+    const lwtReg2 = await guest.sendSessionMessage({
+        v: sec.PROTOCOL_VERSION,
+        type: 'lwt_register',
+        lwtTopic: guestLwt.lwtTopic,
+        lwtSid: guestLwt.lwtSid,
+        lwtSenderId: guestLwt.lwtSenderId,
+        lwtKeyB64: guestLwt.lwtKeyB64
+    });
+    const lwtReg2Res = await host.handleMessage(lwtReg2.topic, lwtReg2.envelopeJson);
+    assert.equal(lwtReg2Res.message.type, 'lwt_register');
+
+    const hb2 = await guest.sendSessionMessage({ v: sec.PROTOCOL_VERSION, type: 'heartbeat' });
+    assert.equal((await host.handleMessage(hb2.topic, hb2.envelopeJson)).message.type, 'heartbeat');
+
+    // Replaying captured pre-drop reconnect frames (lwt_register seq=2, heartbeat seq=3, or pair_confirm seq=1) must fail!
+    await assert.rejects(() => host.handleMessage(lwtReg1.topic, lwtReg1.envelopeJson), /replay/);
+    await assert.rejects(() => host.handleMessage(hb1.topic, hb1.envelopeJson), /replay/);
+    await assert.rejects(() => host.handleMessage(gConf.confirmPacket.topic, gConf.confirmPacket.envelopeJson), /replay/);
+});

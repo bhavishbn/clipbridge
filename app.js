@@ -871,6 +871,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 break;
             }
             case 'remote_confirmed': {
+                if (result.peerIdentity && result.peerIdentity.fingerprint && findTrustedDevice(result.peerIdentity.fingerprint)) {
+                    verifyTrustedBadge.textContent = `Remembered trusted device (${result.peerIdentity.fingerprint})`;
+                    verifyTrustedBadge.classList.remove('hidden');
+                }
                 verifyWaitStatus.textContent = 'Partner confirmed! Click Confirm Code Matches if your code matches.';
                 break;
             }
