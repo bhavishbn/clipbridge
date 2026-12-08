@@ -516,10 +516,33 @@
             }
             case 'heartbeat':
             case 'pong':
-            case 'disconnect': {
+            case 'disconnect':
+            case 'lwt_offline': {
                 return {
                     v: PROTOCOL_VERSION,
                     type: msg.type
+                };
+            }
+            case 'lwt_register': {
+                if (!isValidHexId(msg.lwtSid)) throw new Error('Invalid lwtSid');
+                if (!isValidHexId(msg.lwtSenderId)) throw new Error('Invalid lwtSenderId');
+                if (msg.lwtTopic !== `clipbridge/v1/w/${msg.lwtSid}`) {
+                    throw new Error('Invalid lwtTopic');
+                }
+                if (typeof msg.lwtKeyB64 !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(msg.lwtKeyB64)) {
+                    throw new Error('Invalid lwtKeyB64');
+                }
+                const keyBytes = base64UrlDecode(msg.lwtKeyB64);
+                if (keyBytes.length !== 32) {
+                    throw new Error('Invalid lwtKeyB64 length');
+                }
+                return {
+                    v: PROTOCOL_VERSION,
+                    type: 'lwt_register',
+                    lwtTopic: msg.lwtTopic,
+                    lwtSid: msg.lwtSid,
+                    lwtSenderId: msg.lwtSenderId,
+                    lwtKeyB64: msg.lwtKeyB64
                 };
             }
             case 'text': {
@@ -1285,6 +1308,89 @@
         };
     }
 
+    async function createLwtRecord() {
+        const lwtSid = generateRandomId(16);
+        const lwtSenderId = generateRandomId(16);
+        const lwtTopic = `clipbridge/v1/w/${lwtSid}`;
+        const lwtKeyBytes = getRandomBytes(32);
+        const lwtKeyB64 = base64UrlEncode(lwtKeyBytes);
+        const lwtAesKey = await getCrypto().subtle.importKey(
+            'raw',
+            lwtKeyBytes,
+            { name: 'AES-GCM', length: 256 },
+            false,
+            ['encrypt', 'decrypt']
+        );
+        const { envelopeJson } = await encryptEnvelope({
+            key: lwtAesKey,
+            topic: lwtTopic,
+            sid: lwtSid,
+            sender: lwtSenderId,
+            seq: 1,
+            innerPayload: {
+                v: PROTOCOL_VERSION,
+                type: 'lwt_offline'
+            }
+        });
+        lwtKeyBytes.fill(0);
+        return {
+            lwtTopic,
+            lwtSid,
+            lwtSenderId,
+            lwtKeyB64,
+            willEnvelopeJson: envelopeJson
+        };
+    }
+
+    async function createLwtVerifier(regMsg) {
+        const validated = validateInnerMessage(regMsg);
+        if (validated.type !== 'lwt_register') {
+            throw new Error('Expected lwt_register message');
+        }
+        const rawKey = base64UrlDecode(validated.lwtKeyB64);
+        const lwtAesKey = await getCrypto().subtle.importKey(
+            'raw',
+            rawKey,
+            { name: 'AES-GCM', length: 256 },
+            false,
+            ['decrypt']
+        );
+        rawKey.fill(0);
+
+        let guard = createReplayGuard({
+            myId: '0'.repeat(32),
+            expectedSid: validated.lwtSid,
+            expectedSender: validated.lwtSenderId
+        });
+
+        async function verifyOfflineEnvelope(envelopeRaw) {
+            const dec = await decryptEnvelope({
+                key: lwtAesKey,
+                topic: validated.lwtTopic,
+                envelopeRaw,
+                replayGuard: guard
+            });
+            if (dec.message.type !== 'lwt_offline') {
+                throw new Error('Unexpected LWT message type');
+            }
+            return true;
+        }
+
+        function resetAfterPartnerReconnect() {
+            guard = createReplayGuard({
+                myId: '0'.repeat(32),
+                expectedSid: validated.lwtSid,
+                expectedSender: validated.lwtSenderId
+            });
+        }
+
+        return {
+            lwtTopic: validated.lwtTopic,
+            verifyOfflineEnvelope,
+            resetAfterPartnerReconnect
+        };
+    }
+
     return {
         PROTOCOL_VERSION,
         PAIRING_TTL_MS,
@@ -1309,6 +1415,8 @@
         validateInnerMessage,
         encryptEnvelope,
         decryptEnvelope,
+        createLwtRecord,
+        createLwtVerifier,
         createHostController,
         createGuestController
     };

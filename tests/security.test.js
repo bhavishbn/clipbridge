@@ -369,3 +369,28 @@ test('max-allowed encrypted image envelope stays strictly under 500 KB', async (
     assert.equal(recv.message.type, 'image');
     assert.equal(recv.message.payload.length, maxDataUrl.length);
 });
+
+test('encrypted MQTT Last Will verifies offline signal, hides plaintext, blocks replay, and resets on reconnect', async () => {
+    const lwt = await sec.createLwtRecord();
+    assert.match(lwt.lwtTopic, /^clipbridge\/v1\/w\/[0-9a-f]{32}$/);
+    assert.equal(lwt.willEnvelopeJson.includes('lwt_offline'), false);
+    assert.equal(lwt.willEnvelopeJson.includes('disconnect'), false);
+
+    const regMsg = sec.validateInnerMessage({
+        v: sec.PROTOCOL_VERSION,
+        type: 'lwt_register',
+        lwtTopic: lwt.lwtTopic,
+        lwtSid: lwt.lwtSid,
+        lwtSenderId: lwt.lwtSenderId,
+        lwtKeyB64: lwt.lwtKeyB64
+    });
+
+    const verifier = await sec.createLwtVerifier(regMsg);
+    assert.equal(await verifier.verifyOfflineEnvelope(lwt.willEnvelopeJson), true);
+
+    // Duplicate replay of LWT envelope must fail until partner reconnect resets verifier
+    await assert.rejects(() => verifier.verifyOfflineEnvelope(lwt.willEnvelopeJson), /replay/);
+
+    verifier.resetAfterPartnerReconnect();
+    assert.equal(await verifier.verifyOfflineEnvelope(lwt.willEnvelopeJson), true);
+});

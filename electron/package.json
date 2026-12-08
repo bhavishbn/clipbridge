@@ -17,29 +17,37 @@
       "output": "dist"
     },
     "files": [
-      "electron/**",
+      "main.js",
       "preload.js",
-      "index.html",
-      "styles.css",
-      "app.js",
-      "security.js",
-      "vendor/**",
-      "assets/**"
+      {
+        "from": "..",
+        "to": ".",
+        "filter": [
+          "index.html",
+          "styles.css",
+          "app.js",
+          "security.js",
+          "manifest.json",
+          "vendor/**",
+          "assets/**"
+        ]
+      }
     ],
     "win": {
       "target": "nsis",
-      "icon": "assets/icon.png"
+      "icon": "../assets/icon.png",
+      "signAndEditExecutable": false
     },
     "mac": {
       "target": "dmg",
-      "icon": "assets/icon.png"
+      "icon": "../assets/icon.png"
     },
     "linux": {
       "target": [
         "AppImage",
         "deb"
       ],
-      "icon": "assets/icon.png"
+      "icon": "../assets/icon.png"
     }
   },
   "devDependencies": {

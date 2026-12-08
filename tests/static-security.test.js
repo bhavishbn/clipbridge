@@ -54,9 +54,13 @@ test('start-server.ps1 uses public allowlist and forbids wildcard CORS', () => {
 
 test('Electron and GitHub Pages deploy configs include security.js, preload.js, and vendor/', () => {
     const pkg = JSON.parse(read('electron/package.json'));
-    assert.ok(pkg.build.files.includes('security.js'));
-    assert.ok(pkg.build.files.includes('preload.js'));
-    assert.ok(pkg.build.files.includes('vendor/**'));
+    const hasPreload = pkg.build.files.includes('preload.js');
+    const rootMapping = pkg.build.files.find((entry) => typeof entry === 'object' && entry && Array.isArray(entry.filter));
+    assert.ok(hasPreload, 'electron/package.json must bundle preload.js');
+    assert.ok(rootMapping, 'electron/package.json must bundle root web files via from/to mapping');
+    assert.ok(rootMapping.filter.includes('security.js'));
+    assert.ok(rootMapping.filter.includes('vendor/**'));
+    assert.ok(rootMapping.filter.includes('assets/**'));
     assert.equal(pkg.devDependencies.electron.startsWith('^'), false);
     assert.equal(pkg.devDependencies['electron-builder'].startsWith('^'), false);
 
@@ -64,4 +68,18 @@ test('Electron and GitHub Pages deploy configs include security.js, preload.js, 
     assert.ok(deployYml.includes('security.js'));
     assert.ok(deployYml.includes('vendor/mqtt.min.js'));
     assert.ok(deployYml.includes('vendor/qrcode.min.js'));
+});
+
+test('Phase 2 assets/icon.png exists as valid PNG and Electron watches focused + unfocused clipboard with hosted URL', () => {
+    const iconBytes = fs.readFileSync(path.join(ROOT_DIR, 'assets/icon.png'));
+    assert.ok(iconBytes.length > 1000, 'assets/icon.png should be a real PNG');
+    assert.deepEqual(Array.from(iconBytes.subarray(0, 8)), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    const mainJs = read('electron/main.js');
+    assert.equal(mainJs.includes('!mainWindow.isFocused()'), false, 'main.js must monitor clipboard even when focused');
+    assert.ok(mainJs.includes("app.isPackaged ? __dirname : path.join(__dirname, '..')"));
+
+    const preloadJs = read('electron/preload.js');
+    assert.ok(preloadJs.includes('hostedWebUrl'));
+    assert.ok(preloadJs.includes('https://bhavishbn.github.io/clipbridge/'));
 });

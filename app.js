@@ -41,11 +41,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const syncBtn = document.getElementById('syncBtn');
     const disconnectBtn = document.getElementById('disconnectBtn');
 
-    // State
+    // Constants
     const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    const HOSTED_WEB_URL = 'https://bhavishbn.github.io/clipbridge/';
     const PUBLISH_TIMEOUT_MS = 10000;
+    const HEARTBEAT_INTERVAL_MS = 20000;
+    const HEARTBEAT_TIMEOUT_MS = 90000;
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const MAX_HISTORY = 7;
+
+    // State
+    const desktopApi = window.clipbridgeDesktop && window.clipbridgeDesktop.isDesktop
+        ? window.clipbridgeDesktop
+        : null;
+    const myClientId = 'cb_' + sec.generateRandomId(8);
 
     let client = null;
     let isConnected = false;
@@ -55,6 +64,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let activeSubscriptions = new Set();
     let pendingAutoPairingCode = null;
     let currentPairingUrl = '';
+    let myLwtRecord = null;
+    let partnerLwtVerifier = null;
+    let partnerLwtDropped = false;
 
     let history = [];
     let partnerConnected = false;
@@ -65,6 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let lastHeartbeat = 0;
     let clipboardCheckInterval = null;
     let lastClipboardContent = '';
+    let lastImageVisualKey = '';
     let lastSentClipboardKey = '';
     let lastSentClipboardAt = 0;
     let lastAutoSendErrorKey = '';
@@ -72,13 +85,21 @@ document.addEventListener('DOMContentLoaded', () => {
     let cameraStream = null;
     let scanFrame = null;
 
-    const myClientId = 'cb_' + sec.generateRandomId(8);
-
     function getDeviceLabel() {
-        if (window.clipbridgeDesktop && window.clipbridgeDesktop.isDesktop) {
+        if (desktopApi) {
             return 'Desktop App';
         }
         return /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Mobile Browser' : 'Web Browser';
+    }
+
+    function getPairingBaseUrl() {
+        if (desktopApi && desktopApi.hostedWebUrl) {
+            return desktopApi.hostedWebUrl;
+        }
+        if (window.location.origin && window.location.origin !== 'null' && window.location.protocol !== 'file:') {
+            return `${window.location.origin}${window.location.pathname}`;
+        }
+        return HOSTED_WEB_URL;
     }
 
     function clearElement(el) {
@@ -157,13 +178,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function subscribeTopic(topic) {
+    function subscribeTopic(topic, force = false) {
         return new Promise((resolve, reject) => {
             if (!client || !isConnected) {
                 reject(new Error('Not connected to broker'));
                 return;
             }
-            if (activeSubscriptions.has(topic)) {
+            if (!force && activeSubscriptions.has(topic)) {
                 resolve();
                 return;
             }
@@ -176,6 +197,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 resolve();
             });
         });
+    }
+
+    async function resubscribeAllTopics() {
+        for (const topic of Array.from(activeSubscriptions)) {
+            await subscribeTopic(topic, true);
+        }
     }
 
     function unsubscribeTopic(topic) {
@@ -221,12 +248,34 @@ document.addEventListener('DOMContentLoaded', () => {
         return Boolean(ctrl && ctrl.getPhase() === 'paired');
     }
 
+    async function computeImageVisualKey(dataUrl) {
+        try {
+            const img = new Image();
+            await new Promise((resolve, reject) => {
+                img.onload = resolve;
+                img.onerror = reject;
+                img.src = dataUrl;
+            });
+            const canvas = document.createElement('canvas');
+            canvas.width = 64;
+            canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return dataUrl;
+            ctx.drawImage(img, 0, 0, 64, 64);
+            const pixels = ctx.getImageData(0, 0, 64, 64).data;
+            const digest = await window.crypto.subtle.digest('SHA-256', pixels);
+            const hex = Array.from(new Uint8Array(digest))
+                .map((b) => b.toString(16).padStart(2, '0'))
+                .join('');
+            return `${img.naturalWidth}x${img.naturalHeight}:${hex}`;
+        } catch (_err) {
+            return dataUrl;
+        }
+    }
+
     function renderHostPairingUI(pairingInfo) {
         myPeerIdEl.textContent = pairingInfo.pairingCode;
-        const base = window.location.origin && window.location.origin !== 'null'
-            ? `${window.location.origin}${window.location.pathname}`
-            : window.location.href.split('#')[0].split('?')[0];
-        currentPairingUrl = `${base}#k=${pairingInfo.pairingCode}`;
+        currentPairingUrl = `${getPairingBaseUrl()}#k=${pairingInfo.pairingCode}`;
 
         clearElement(qrcodeContainer);
         pairingLink.href = currentPairingUrl;
@@ -298,12 +347,21 @@ document.addEventListener('DOMContentLoaded', () => {
         currentPairingUrl = '';
     }
 
+    function clearPartnerLwt() {
+        if (partnerLwtVerifier) {
+            unsubscribeTopic(partnerLwtVerifier.lwtTopic);
+            partnerLwtVerifier = null;
+        }
+        partnerLwtDropped = false;
+    }
+
     async function rotateHostPairing(reason) {
         activeRole = 'host';
         guestController = null;
         partnerConnected = false;
         stopHeartbeat();
         stopClipboardCheck();
+        clearPartnerLwt();
         hideVerificationPanel();
         clearHostPairingUI();
 
@@ -337,7 +395,32 @@ document.addEventListener('DOMContentLoaded', () => {
         confirmSasBtn.disabled = false;
     }
 
-    function enterPairedSession(oldPairingTopic) {
+    async function sendLwtRegistration() {
+        if (!myLwtRecord || !isConnected || !isSessionPaired()) return;
+        try {
+            const ctrl = getActiveController();
+            const lwtPkt = await ctrl.sendSessionMessage({
+                v: sec.PROTOCOL_VERSION,
+                type: 'lwt_register',
+                lwtTopic: myLwtRecord.lwtTopic,
+                lwtSid: myLwtRecord.lwtSid,
+                lwtSenderId: myLwtRecord.lwtSenderId,
+                lwtKeyB64: myLwtRecord.lwtKeyB64
+            });
+            await publishPacket(lwtPkt);
+        } catch (_err) {
+            // Non-fatal if reconnect is in progress
+        }
+    }
+
+    async function sendSessionHeartbeat() {
+        if (!isConnected || !isSessionPaired()) return;
+        const ctrl = getActiveController();
+        const pkt = await ctrl.sendSessionMessage({ v: sec.PROTOCOL_VERSION, type: 'heartbeat' });
+        await publishPacket(pkt);
+    }
+
+    async function enterPairedSession(oldPairingTopic) {
         if (oldPairingTopic) {
             unsubscribeTopic(oldPairingTopic);
         }
@@ -348,6 +431,7 @@ document.addEventListener('DOMContentLoaded', () => {
         clipboardPanel.classList.remove('hidden');
 
         partnerConnected = true;
+        partnerLwtDropped = false;
         syncPaused = false;
         autoSendEnabled = false;
         autoSendToggle.checked = false;
@@ -356,6 +440,7 @@ document.addEventListener('DOMContentLoaded', () => {
         targetPeerIdInput.value = '';
         updateStatus('Connected & E2EE Verified', true);
         startHeartbeat();
+        await sendLwtRegistration();
         showNotification('Verified and encrypted session active');
     }
 
@@ -374,6 +459,23 @@ document.addEventListener('DOMContentLoaded', () => {
             if (partnerConnected) {
                 updateStatus('Connected & E2EE Verified', true);
             }
+        }
+    }
+
+    function restorePartnerConnectedState() {
+        const wasDisconnected = !partnerConnected;
+        partnerConnected = true;
+        lastHeartbeat = Date.now();
+        if (partnerLwtDropped && partnerLwtVerifier) {
+            partnerLwtVerifier.resetAfterPartnerReconnect();
+            partnerLwtDropped = false;
+        }
+        if (wasDisconnected) {
+            updatePauseUI();
+            if (autoSendEnabled && !syncPaused) {
+                startClipboardCheck();
+            }
+            showNotification('Partner reconnected');
         }
     }
 
@@ -407,7 +509,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 break;
             }
             case 'paired': {
-                enterPairedSession(result.oldPairingTopic);
+                await enterPairedSession(result.oldPairingTopic);
                 break;
             }
             case 'third_device_rejected': {
@@ -458,28 +560,34 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             case 'session_message': {
                 const msg = result.message;
+                if (msg.type === 'lwt_register') {
+                    clearPartnerLwt();
+                    partnerLwtVerifier = await sec.createLwtVerifier(msg);
+                    await subscribeTopic(partnerLwtVerifier.lwtTopic, true);
+                    restorePartnerConnectedState();
+                    return;
+                }
                 if (msg.type === 'pong' || msg.type === 'heartbeat') {
-                    const wasDisconnected = !partnerConnected;
-                    partnerConnected = true;
-                    lastHeartbeat = Date.now();
-                    if (wasDisconnected) {
-                        updatePauseUI();
-                    }
+                    restorePartnerConnectedState();
                     return;
                 }
                 if (msg.type === 'text' || msg.type === 'image' || msg.type === 'file') {
+                    restorePartnerConnectedState();
                     const content = {
                         type: msg.type,
                         data: msg.payload,
                         mimeType: msg.mimeType || null
                     };
+                    // Update echo guards before writing to local clipboard
                     lastClipboardContent = content.data;
+                    if (content.type === 'image') {
+                        lastImageVisualKey = await computeImageVisualKey(content.data);
+                    }
                     addToHistory(content, 'received');
                     if (syncPaused) {
                         showNotification(`Received encrypted ${content.type} (sync paused — click Copy in history)`);
                     } else {
                         await writeToClipboard(content);
-                        showNotification(`Received encrypted ${content.type}`);
                     }
                 }
                 break;
@@ -494,12 +602,14 @@ document.addEventListener('DOMContentLoaded', () => {
             unsubscribeTopic(guestController.getPairingTopic());
             unsubscribeTopic(guestController.getSessionTopic());
         }
+        clearPartnerLwt();
         await rotateHostPairing('guest_reset');
     }
 
     async function resetToWaiting(reason) {
         stopHeartbeat();
         stopClipboardCheck();
+        clearPartnerLwt();
         partnerConnected = false;
         syncPaused = false;
         autoSendEnabled = false;
@@ -519,9 +629,16 @@ document.addEventListener('DOMContentLoaded', () => {
         await rotateHostPairing(reason);
     }
 
-    function initNetwork() {
+    async function initNetwork() {
         consumeInitialUrlParams();
         updateStatus('Connecting to Encrypted Relay...', false);
+
+        try {
+            myLwtRecord = await sec.createLwtRecord();
+        } catch (_err) {
+            updateStatus('Security initialization failed', false);
+            return;
+        }
 
         client = mqtt.connect(BROKER_URL, {
             clientId: myClientId,
@@ -529,7 +646,13 @@ document.addEventListener('DOMContentLoaded', () => {
             timerVariant: 'native',
             connectTimeout: 10000,
             reconnectPeriod: 3000,
-            keepalive: 60
+            keepalive: 60,
+            will: {
+                topic: myLwtRecord.lwtTopic,
+                payload: myLwtRecord.willEnvelopeJson,
+                qos: 1,
+                retain: false
+            }
         });
 
         client.on('connect', async () => {
@@ -538,8 +661,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (activeRole === 'host' && hostController.getPhase() === 'idle') {
                     await rotateHostPairing('init');
                 } else {
-                    for (const topic of activeSubscriptions) {
-                        client.subscribe(topic, { qos: 1 });
+                    await resubscribeAllTopics();
+                    if (isSessionPaired()) {
+                        if (partnerConnected) {
+                            updatePauseUI();
+                        } else {
+                            updateStatus('Reconnected — checking partner status...', true);
+                        }
+                        startHeartbeat();
+                        if (autoSendEnabled && !syncPaused) {
+                            startClipboardCheck();
+                        }
+                        await sendSessionHeartbeat();
+                        await sendLwtRegistration();
+                    } else if (activeRole === 'host' && hostController.getPhase() === 'waiting') {
+                        updateStatus('Waiting for partner...', true);
+                    } else if (getActiveController().getPhase() === 'awaiting_confirm') {
+                        updateStatus('Verify 6-digit security code...', true);
                     }
                 }
                 if (pendingAutoPairingCode) {
@@ -554,8 +692,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
         client.on('message', async (topic, message) => {
             try {
-                const ctrl = getActiveController();
                 const raw = typeof message === 'string' ? message : new TextDecoder().decode(message);
+                if (partnerLwtVerifier && topic === partnerLwtVerifier.lwtTopic) {
+                    await partnerLwtVerifier.verifyOfflineEnvelope(raw);
+                    if (isSessionPaired()) {
+                        partnerConnected = false;
+                        partnerLwtDropped = true;
+                        stopClipboardCheck();
+                        updateStatus('Partner connection lost (waiting for reconnect...)', true);
+                        showNotification('Partner connection lost — waiting for reconnect');
+                    }
+                    return;
+                }
+
+                const ctrl = getActiveController();
                 const result = await ctrl.handleMessage(topic, raw);
                 await handleControlAndSessionEvent(result);
             } catch (_err) {
@@ -570,7 +720,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         client.on('offline', () => {
             isConnected = false;
-            partnerConnected = false;
             updateStatus('Offline - Reconnecting...', false);
             stopHeartbeat();
             stopClipboardCheck();
@@ -720,7 +869,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 await publishPacket(res.confirmPacket);
             }
             if (res.event === 'paired') {
-                enterPairedSession(res.oldPairingTopic);
+                await enterPairedSession(res.oldPairingTopic);
             } else {
                 verifyWaitStatus.textContent = 'Waiting for partner to confirm the code matches...';
             }
@@ -771,25 +920,24 @@ document.addEventListener('DOMContentLoaded', () => {
         showNotification('Disconnected');
     });
 
-    // Heartbeat mechanism (timer-only; never reply to incoming heartbeat to prevent loop)
+    // Heartbeat mechanism (timer-only; longer background-safe timeouts)
     function startHeartbeat() {
         stopHeartbeat();
         heartbeatInterval = setInterval(async () => {
-            if (!isConnected || !partnerConnected || !isSessionPaired()) return;
-            if (Date.now() - lastHeartbeat > 15000) {
+            if (!isConnected || !isSessionPaired()) return;
+            if (partnerConnected && Date.now() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) {
                 partnerConnected = false;
-                updateStatus('Partner Disconnected', true);
-                showNotification('Partner has disconnected');
+                stopClipboardCheck();
+                updateStatus('Partner Disconnected (waiting for return...)', true);
+                showNotification('Partner heartbeat timed out');
                 return;
             }
             try {
-                const ctrl = getActiveController();
-                const pkt = await ctrl.sendSessionMessage({ v: sec.PROTOCOL_VERSION, type: 'heartbeat' });
-                await publishPacket(pkt);
+                await sendSessionHeartbeat();
             } catch (_err) {
                 // Reconnect handler will recover
             }
-        }, 5000);
+        }, HEARTBEAT_INTERVAL_MS);
     }
 
     function stopHeartbeat() {
@@ -885,8 +1033,63 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // Electron preload clipboard watcher (works both focused and backgrounded)
+    if (desktopApi && desktopApi.onClipboardChanged) {
+        desktopApi.onClipboardChanged(async (payload) => {
+            if (!autoSendEnabled || syncPaused || !isConnected || !partnerConnected || !isSessionPaired()) {
+                return;
+            }
+            if (payload.type === 'image_oversized') {
+                const errKey = `oversized:${payload.sizeBytes}`;
+                if (errKey !== lastAutoSendErrorKey) {
+                    lastAutoSendErrorKey = errKey;
+                    showNotification(
+                        `Image is too large (${Math.ceil(payload.sizeBytes / 1024)} KB; max ~270 KB raw so encrypted payload stays under 500 KB)`
+                    );
+                }
+                return;
+            }
+            if (payload.type === 'text') {
+                if (payload.data === lastClipboardContent) return;
+                lastAutoSendErrorKey = '';
+                if (await sendClipboardData({ type: 'text', data: payload.data })) {
+                    lastClipboardContent = payload.data;
+                    addToHistory({ type: 'text', data: payload.data, mimeType: null }, 'sent');
+                }
+                return;
+            }
+            if (payload.type === 'image') {
+                const imgKey = await computeImageVisualKey(payload.data);
+                if (payload.data === lastClipboardContent || (imgKey && imgKey === lastImageVisualKey)) {
+                    return;
+                }
+                lastAutoSendErrorKey = '';
+                const content = { type: 'image', data: payload.data, mimeType: payload.mimeType };
+                if (await sendClipboardData(content)) {
+                    lastClipboardContent = content.data;
+                    lastImageVisualKey = imgKey;
+                    addToHistory(content, 'sent');
+                }
+            }
+        });
+    }
+
     // Clipboard Logic
     async function readClipboardContent() {
+        if (desktopApi && desktopApi.readClipboard) {
+            const desktopContent = await desktopApi.readClipboard();
+            if (!desktopContent) return null;
+            if (desktopContent.type === 'image_oversized') {
+                throw new Error(
+                    `Image is too large (${Math.ceil(desktopContent.sizeBytes / 1024)} KB; max ~270 KB raw so encrypted payload stays under 500 KB)`
+                );
+            }
+            if (desktopContent.type === 'image') {
+                sec.validateImageContent(desktopContent.mimeType, desktopContent.data);
+            }
+            return desktopContent;
+        }
+
         const clipboardItems = await navigator.clipboard.read();
         for (const item of clipboardItems) {
             const imageType = item.types.find((type) => sec.ALLOWED_IMAGE_MIMES.includes(type));
@@ -907,7 +1110,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const unsupportedImage = item.types.find((type) => type.startsWith('image/'));
             if (unsupportedImage) {
-                throw new Error(`Unsupported image format: ${unsupportedImage}`);
+                throw new Error(`Unsupported clipboard image format (${unsupportedImage}). Supported: PNG, JPEG, WebP, GIF.`);
             }
             const fileType = item.types.find((type) => type === 'application/x-webkit-file-list');
             if (fileType) {
@@ -951,6 +1154,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const content = await readClipboardContent();
             if (content) {
                 if (await sendClipboardData(content)) {
+                    if (content.type === 'image') {
+                        lastImageVisualKey = await computeImageVisualKey(content.data);
+                    }
                     addToHistory(content, 'sent');
                     showNotification(`${content.type.charAt(0).toUpperCase() + content.type.slice(1)} encrypted and sent!`);
                 }
@@ -968,7 +1174,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('copy', () => {
         setTimeout(async () => {
-            if (autoSendEnabled && !syncPaused && isConnected && partnerConnected && isSessionPaired()) {
+            if (!desktopApi && autoSendEnabled && !syncPaused && isConnected && partnerConnected && isSessionPaired()) {
                 await sendCurrentClipboardIfNew();
             }
         }, 100);
@@ -976,7 +1182,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function startClipboardCheck() {
         stopClipboardCheck();
-        if (!autoSendEnabled || syncPaused) return;
+        // Desktop app uses Electron main-process polling (via preload) so avoid running a duplicate poller
+        if (desktopApi || !autoSendEnabled || syncPaused) return;
         clipboardCheckInterval = setInterval(async () => {
             if (autoSendEnabled && !syncPaused && isConnected && partnerConnected && isSessionPaired()) {
                 await sendCurrentClipboardIfNew();
@@ -989,7 +1196,21 @@ document.addEventListener('DOMContentLoaded', () => {
         clipboardReadInProgress = true;
         try {
             const content = await readClipboardContent();
-            if (!content || content.data === lastClipboardContent) return;
+            if (!content) return;
+            if (content.type === 'image') {
+                const imgKey = await computeImageVisualKey(content.data);
+                if (content.data === lastClipboardContent || (imgKey && imgKey === lastImageVisualKey)) {
+                    return;
+                }
+                lastAutoSendErrorKey = '';
+                if (await sendClipboardData(content)) {
+                    lastClipboardContent = content.data;
+                    lastImageVisualKey = imgKey;
+                    addToHistory(content, 'sent');
+                }
+                return;
+            }
+            if (content.data === lastClipboardContent) return;
             lastAutoSendErrorKey = '';
             if (await sendClipboardData(content)) {
                 lastClipboardContent = content.data;
@@ -1007,15 +1228,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.addEventListener('visibilitychange', async () => {
-        if (
-            document.visibilityState === 'visible' &&
-            autoSendEnabled &&
-            !syncPaused &&
-            isConnected &&
-            partnerConnected &&
-            isSessionPaired()
-        ) {
-            await sendCurrentClipboardIfNew();
+        if (document.visibilityState === 'visible' && isConnected && isSessionPaired()) {
+            try {
+                await sendSessionHeartbeat();
+            } catch (_err) {
+                // Reconnect handler will recover
+            }
+            if (!desktopApi && autoSendEnabled && !syncPaused) {
+                await sendCurrentClipboardIfNew();
+            }
         }
     });
 
@@ -1070,21 +1291,66 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    async function convertImageDataUrlToPngBlob(dataUrl) {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = dataUrl;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return new Promise((resolve, reject) => {
+            canvas.toBlob((blob) => {
+                if (blob) resolve(blob);
+                else reject(new Error('Failed to convert image to PNG'));
+            }, 'image/png');
+        });
+    }
+
     async function writeToClipboard(content) {
         try {
             if (content.type === 'text') {
-                await navigator.clipboard.writeText(content.data);
-            } else if (content.type === 'image') {
+                if (desktopApi && desktopApi.writeClipboardText) {
+                    await desktopApi.writeClipboardText(content.data);
+                } else {
+                    await navigator.clipboard.writeText(content.data);
+                }
+                showNotification('Received encrypted text');
+                return;
+            }
+            if (content.type === 'image') {
                 sec.validateImageContent(content.mimeType, content.data);
-                const blob = base64ToBlob(content.data, content.mimeType);
+                if (desktopApi && desktopApi.writeClipboardImage) {
+                    await desktopApi.writeClipboardImage(content.data);
+                    showNotification('Received encrypted image');
+                    return;
+                }
+                if (content.mimeType === 'image/gif') {
+                    showNotification('Browser clipboard does not preserve GIFs — image saved in history (use Download)');
+                    return;
+                }
+                const blob = content.mimeType === 'image/png'
+                    ? base64ToBlob(content.data, 'image/png')
+                    : await convertImageDataUrlToPngBlob(content.data);
                 await navigator.clipboard.write([
-                    new ClipboardItem({ [content.mimeType]: blob })
+                    new ClipboardItem({ 'image/png': blob })
                 ]);
-            } else if (content.type === 'file') {
+                showNotification('Received encrypted image');
+                return;
+            }
+            if (content.type === 'file') {
                 showNotification('File copying not supported in web browsers');
             }
-        } catch (_err) {
-            showNotification('Failed to write to clipboard. Use Copy in history or check permissions.');
+        } catch (err) {
+            if (err && err.name === 'NotAllowedError') {
+                showNotification('Clipboard write blocked while unfocused — click Copy in history');
+            } else {
+                showNotification('Could not write to clipboard — item saved in history (click Copy)');
+            }
         }
     }
 
