@@ -5,6 +5,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const qrcodeContainer = document.getElementById('qrcode');
     const targetPeerIdInput = document.getElementById('targetPeerId');
     const connectBtn = document.getElementById('connectBtn');
+    const pairingLink = document.getElementById('pairingLink');
+    const scanBtn = document.getElementById('scanBtn');
+    const stopScanBtn = document.getElementById('stopScanBtn');
+    const scannerPanel = document.getElementById('scannerPanel');
+    const scannerVideo = document.getElementById('scannerVideo');
+    const scannerHint = document.getElementById('scannerHint');
     
     const connectionPanel = document.getElementById('connectionPanel');
     const clipboardPanel = document.getElementById('clipboardPanel');
@@ -29,6 +35,11 @@ document.addEventListener('DOMContentLoaded', () => {
     let lastHeartbeat = 0;
     let clipboardCheckInterval = null;
     let lastClipboardContent = '';
+    let lastSentClipboardKey = '';
+    let lastSentClipboardAt = 0;
+    let clipboardReadInProgress = false;
+    let cameraStream = null;
+    let scanFrame = null;
 
     // We need a unique client ID so we don't process our own messages
     const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
@@ -146,14 +157,26 @@ document.addEventListener('DOMContentLoaded', () => {
         // Generate QR Code containing the full URL with ID
         const connectUrl = `${window.location.origin}${window.location.pathname}?connect=${myDeviceId}`;
         qrcodeContainer.innerHTML = '';
-        new QRCode(qrcodeContainer, {
-            text: connectUrl,
-            width: 128,
-            height: 128,
-            colorDark: "#0f172a",
-            colorLight: "#ffffff",
-            correctLevel: QRCode.CorrectLevel.L
-        });
+        pairingLink.href = connectUrl;
+        pairingLink.textContent = connectUrl;
+        pairingLink.hidden = false;
+        if (typeof QRCode !== 'undefined') {
+            try {
+                new QRCode(qrcodeContainer, {
+                    text: connectUrl,
+                    width: 192,
+                    height: 192,
+                    colorDark: "#0f172a",
+                    colorLight: "#ffffff",
+                    correctLevel: QRCode.CorrectLevel.L
+                });
+            } catch (error) {
+                console.error('QR code generation failed', error);
+                qrcodeContainer.textContent = 'QR unavailable. Open the link below.';
+            }
+        } else {
+            qrcodeContainer.textContent = 'QR library unavailable. Open the link below.';
+        }
 
         // Check if we were launched from a QR code scan
         const urlParams = new URLSearchParams(window.location.search);
@@ -164,6 +187,61 @@ document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => connectBtn.click(), 500);
         }
     }
+
+    async function startScanner() {
+        if (!('BarcodeDetector' in window)) {
+            scannerHint.textContent = 'This browser does not support camera QR scanning. Use your camera app or enter the Device ID.';
+            scannerPanel.classList.remove('hidden');
+            return;
+        }
+        try {
+            cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            scannerVideo.srcObject = cameraStream;
+            scannerPanel.classList.remove('hidden');
+            scannerHint.textContent = 'Point your camera at the other device’s QR code.';
+            await scannerVideo.play();
+            const detector = new BarcodeDetector({ formats: ['qr_code'] });
+            const scan = async () => {
+                if (!cameraStream) return;
+                try {
+                    const codes = await detector.detect(scannerVideo);
+                    if (codes.length) {
+                        const scanned = codes[0].rawValue;
+                        let id = scanned;
+                        try { id = new URL(scanned).searchParams.get('connect') || scanned; } catch (_) {}
+                        id = id.trim().toUpperCase();
+                        if (/^[A-Z0-9]{5}$/.test(id)) {
+                            targetPeerIdInput.value = id;
+                            stopScanner();
+                            connectBtn.click();
+                            return;
+                        }
+                        scannerHint.textContent = 'That QR code is not a Clipbridge pairing code.';
+                    }
+                } catch (error) {
+                    console.warn('QR scan failed', error);
+                }
+                scanFrame = requestAnimationFrame(scan);
+            };
+            scanFrame = requestAnimationFrame(scan);
+        } catch (error) {
+            scannerHint.textContent = 'Could not open camera. Allow camera access or enter the Device ID.';
+            scannerPanel.classList.remove('hidden');
+        }
+    }
+
+    function stopScanner() {
+        if (scanFrame) cancelAnimationFrame(scanFrame);
+        scanFrame = null;
+        if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+        scannerVideo.srcObject = null;
+        scannerPanel.classList.add('hidden');
+    }
+
+    scanBtn.addEventListener('click', startScanner);
+    stopScanBtn.addEventListener('click', stopScanner);
+    window.addEventListener('pagehide', stopScanner);
 
     // Connect to another peer's room
     connectBtn.addEventListener('click', () => {
@@ -419,9 +497,12 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const content = await readClipboardContent();
             if (content) {
-                sendClipboardData(content);
-                addToHistory(content, 'sent');
-                showNotification(`${content.type.charAt(0).toUpperCase() + content.type.slice(1)} synced!`);
+                if (sendClipboardData(content)) {
+                    addToHistory(content, 'sent');
+                    showNotification(`${content.type.charAt(0).toUpperCase() + content.type.slice(1)} synced!`);
+                } else {
+                    showNotification('That clipboard item was already sent');
+                }
             } else {
                 showNotification('Clipboard is empty');
             }
@@ -435,12 +516,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(async () => {
             try {
                 if (isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
-                    const content = await readClipboardContent();
-                    if (content && (history.length === 0 || history[0].data !== content.data)) {
-                        sendClipboardData(content);
-                        addToHistory(content, 'sent');
-                        lastClipboardContent = content.data;
-                    }
+                    await sendCurrentClipboardIfNew();
                 }
             } catch (err) {
                 console.warn('Auto-sync failed. Use manual push button.', err);
@@ -453,33 +529,32 @@ document.addEventListener('DOMContentLoaded', () => {
         stopClipboardCheck();
         clipboardCheckInterval = setInterval(async () => {
             if (isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
-                try {
-                    const content = await readClipboardContent();
-                    if (content && content.data !== lastClipboardContent) {
-                        sendClipboardData(content);
-                        addToHistory(content, 'sent');
-                        lastClipboardContent = content.data;
-                    }
-                } catch (err) {
-                    console.warn('Clipboard check failed:', err);
-                }
+                await sendCurrentClipboardIfNew();
             }
         }, 1000); // Check every second
+    }
+
+    async function sendCurrentClipboardIfNew() {
+        if (clipboardReadInProgress) return;
+        clipboardReadInProgress = true;
+        try {
+            const content = await readClipboardContent();
+            if (!content || content.data === lastClipboardContent) return;
+            if (sendClipboardData(content)) {
+                lastClipboardContent = content.data;
+                addToHistory(content, 'sent');
+            }
+        } catch (err) {
+            console.warn('Clipboard check failed:', err);
+        } finally {
+            clipboardReadInProgress = false;
+        }
     }
 
     // Check clipboard immediately when tab becomes visible
     document.addEventListener('visibilitychange', async () => {
         if (document.visibilityState === 'visible' && isConnected && partnerConnected && !clipboardPanel.classList.contains('hidden')) {
-            try {
-                const content = await readClipboardContent();
-                if (content && content.data !== lastClipboardContent) {
-                    sendClipboardData(content);
-                    addToHistory(content, 'sent');
-                    lastClipboardContent = content.data;
-                }
-            } catch (err) {
-                console.warn('Clipboard check on visibility change failed:', err);
-            }
+            await sendCurrentClipboardIfNew();
         }
     });
 
@@ -492,6 +567,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function sendClipboardData(content) {
         if (isConnected && partnerConnected && activeTopic) {
+            const contentKey = `${content.type}:${content.mimeType || ''}:${content.data}`;
+            const now = Date.now();
+            if (contentKey === lastSentClipboardKey && now - lastSentClipboardAt < 5000) {
+                return false;
+            }
             const payload = JSON.stringify({
                 sender: myClientId,
                 type: content.type,
@@ -499,8 +579,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 mimeType: content.mimeType || null
             });
             client.publish(activeTopic, payload, { qos: 1 });
+            lastSentClipboardKey = contentKey;
+            lastSentClipboardAt = now;
+            lastClipboardContent = content.data;
+            return true;
         } else {
             showNotification('Not connected to partner');
+            return false;
         }
     }
 

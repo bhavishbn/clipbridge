@@ -44,6 +44,7 @@
                         </button>
                     </div>
                     <div id="qrcode" class="qr-container"></div>
+                    <a id="pairingLink" class="pairing-link" href="#" hidden>Open pairing link</a>
                     <p class="hint">Scan on mobile to connect</p>
                 </div>
 
@@ -54,6 +55,12 @@
                     <div class="input-group">
                         <input type="text" id="targetPeerId" placeholder="Enter remote Device ID">
                         <button id="connectBtn" class="primary-btn">Connect</button>
+                        <button id="scanBtn" class="secondary-btn" type="button">Scan QR code</button>
+                    </div>
+                    <div id="scannerPanel" class="scanner-panel hidden">
+                        <video id="scannerVideo" playsinline></video>
+                        <p id="scannerHint" class="hint">Point your camera at the other device's QR code.</p>
+                        <button id="stopScanBtn" class="secondary-btn" type="button">Stop scanning</button>
                     </div>
                 </div>
             </div>
