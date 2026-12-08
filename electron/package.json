@@ -18,9 +18,12 @@
     },
     "files": [
       "electron/**",
+      "preload.js",
       "index.html",
       "styles.css",
       "app.js",
+      "security.js",
+      "vendor/**",
       "assets/**"
     ],
     "win": {
@@ -32,13 +35,16 @@
       "icon": "assets/icon.png"
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "icon": "assets/icon.png"
     }
   },
   "devDependencies": {
-    "electron": "^28.0.0",
-    "electron-builder": "^24.9.1"
+    "electron": "28.3.3",
+    "electron-builder": "24.13.3"
   },
   "author": "Bhavish49",
   "license": "MIT"

@@ -1,15 +1,57 @@
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const PORT = 8443;
 const HOST = '0.0.0.0';
 
-// Generate self-signed certificate on the fly
-const { execSync } = require('child_process');
+const PUBLIC_FILES = new Map([
+    ['/', 'index.html'],
+    ['/index.html', 'index.html'],
+    ['/styles.css', 'styles.css'],
+    ['/app.js', 'app.js'],
+    ['/security.js', 'security.js'],
+    ['/manifest.json', 'manifest.json'],
+    ['/assets/icon.svg', 'assets/icon.svg'],
+    ['/vendor/mqtt.min.js', 'vendor/mqtt.min.js'],
+    ['/vendor/qrcode.min.js', 'vendor/qrcode.min.js']
+]);
 
-function generateCertificate() {
-    const certDir = path.join(__dirname, '.cert');
+const MIME_TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.svg': 'image/svg+xml',
+    '.ico': 'image/x-icon'
+};
+
+const CSP_HEADER = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "connect-src 'self' wss://broker.emqx.io:8084",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    "frame-ancestors 'none'"
+].join('; ');
+
+function setSecurityHeaders(res) {
+    res.setHeader('Content-Security-Policy', CSP_HEADER);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+function generateCertificate(rootDir = __dirname) {
+    const certDir = path.join(rootDir, '.cert');
     const keyPath = path.join(certDir, 'key.pem');
     const certPath = path.join(certDir, 'cert.pem');
 
@@ -17,20 +59,19 @@ function generateCertificate() {
         return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
     }
 
-    // Create cert directory if it doesn't exist
     if (!fs.existsSync(certDir)) {
-        fs.mkdirSync(certDir);
+        fs.mkdirSync(certDir, { recursive: true, mode: 0o700 });
     }
 
     console.log('Generating self-signed certificate...');
-    
+
     try {
-        // Try using OpenSSL if available
-        execSync(
-            `openssl req -x509 -newkey rsa:4096 -keyout "${keyPath}" -out "${certPath}" -days 365 -nodes -subj "/CN=localhost"`,
+        execFileSync(
+            'openssl',
+            ['req', '-x509', '-newkey', 'rsa:4096', '-keyout', keyPath, '-out', certPath, '-days', '365', '-nodes', '-subj', '/CN=localhost'],
             { stdio: 'inherit' }
         );
-    } catch (err) {
+    } catch (_err) {
         console.error('Failed to generate certificate with OpenSSL');
         console.error('Please install OpenSSL or use an alternative method');
         process.exit(1);
@@ -39,74 +80,110 @@ function generateCertificate() {
     return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
 }
 
-const options = generateCertificate();
+function createRequestHandler(rootDir = __dirname) {
+    const safeRoot = path.resolve(rootDir);
 
-// MIME types
-const mimeTypes = {
-    '.html': 'text/html',
-    '.css': 'text/css',
-    '.js': 'application/javascript',
-    '.json': 'application/json',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.svg': 'image/svg+xml',
-    '.ico': 'image/x-icon'
-};
+    return (req, res) => {
+        setSecurityHeaders(res);
 
-const server = https.createServer(options, (req, res) => {
-    let filePath = path.join(__dirname, req.url === '/' ? 'index.html' : req.url);
-
-    // Security headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-    fs.readFile(filePath, (err, data) => {
-        if (err) {
-            if (err.code === 'ENOENT') {
-                res.writeHead(404, { 'Content-Type': 'text/html' });
-                res.end('<h1>404 - File Not Found</h1>', 'utf-8');
-            } else {
-                res.writeHead(500);
-                res.end('Server Error');
-            }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+            res.writeHead(405, {
+                'Content-Type': 'text/plain; charset=utf-8',
+                'Allow': 'GET, HEAD'
+            });
+            res.end('Method Not Allowed');
             return;
         }
 
-        const ext = path.extname(filePath);
-        const contentType = mimeTypes[ext] || 'application/octet-stream';
+        let pathname;
+        try {
+            const parsed = new URL(req.url || '/', 'https://localhost');
+            pathname = decodeURIComponent(parsed.pathname);
+        } catch (_err) {
+            res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Bad Request');
+            return;
+        }
 
-        res.writeHead(200, { 'Content-Type': contentType });
-        res.end(data, 'utf-8');
+        const relativeFile = PUBLIC_FILES.get(pathname);
+        if (!relativeFile) {
+            res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<h1>404 - File Not Found</h1>');
+            return;
+        }
+
+        const resolvedPath = path.resolve(safeRoot, relativeFile);
+        if (!resolvedPath.startsWith(safeRoot + path.sep)) {
+            res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Forbidden');
+            return;
+        }
+
+        fs.readFile(resolvedPath, (err, data) => {
+            if (err) {
+                if (err.code === 'ENOENT') {
+                    res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+                    res.end('<h1>404 - File Not Found</h1>');
+                } else {
+                    res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+                    res.end('Server Error');
+                }
+                return;
+            }
+
+            const ext = path.extname(resolvedPath).toLowerCase();
+            const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+            res.writeHead(200, { 'Content-Type': contentType });
+            if (req.method === 'HEAD') {
+                res.end();
+            } else {
+                res.end(data);
+            }
+        });
+    };
+}
+
+function startServer() {
+    const options = generateCertificate(__dirname);
+    const server = https.createServer(options, createRequestHandler(__dirname));
+
+    server.listen(PORT, HOST, () => {
+        console.log('========================================');
+        console.log('  Clipbridge HTTPS Server Started');
+        console.log('========================================');
+        console.log('');
+        console.log(`Server running at: https://localhost:${PORT}`);
+        console.log('');
+        console.log('IMPORTANT:');
+        console.log('  1. Open https://localhost:' + PORT + ' in your browser');
+        console.log('  2. Accept the security warning (self-signed cert)');
+        console.log('  3. Clipboard sync will now work on this device');
+        console.log('');
+        console.log('For mobile devices:');
+        console.log('  - Use ngrok: ngrok http 8443');
+        console.log('  - Or use your local IP (may need to trust cert on mobile)');
+        console.log('========================================');
+        console.log('');
+        console.log('Press Ctrl+C to stop the server');
     });
-});
 
-server.listen(PORT, HOST, () => {
-    console.log('========================================');
-    console.log('  Clipbridge HTTPS Server Started');
-    console.log('========================================');
-    console.log('');
-    console.log(`Server running at: https://localhost:${PORT}`);
-    console.log('');
-    console.log('IMPORTANT:');
-    console.log('  1. Open https://localhost:' + PORT + ' in your browser');
-    console.log('  2. Accept the security warning (self-signed cert)');
-    console.log('  3. Clipboard sync will now work on this device');
-    console.log('');
-    console.log('For mobile devices:');
-    console.log('  - Use ngrok: ngrok http 8443');
-    console.log('  - Or use your local IP (may need to trust cert on mobile)');
-    console.log('========================================');
-    console.log('');
-    console.log('Press Ctrl+C to stop the server');
-});
-
-// Handle graceful shutdown
-process.on('SIGINT', () => {
-    console.log('\nShutting down server...');
-    server.close(() => {
-        console.log('Server closed');
-        process.exit(0);
+    process.on('SIGINT', () => {
+        console.log('\nShutting down server...');
+        server.close(() => {
+            console.log('Server closed');
+            process.exit(0);
+        });
     });
-});
+
+    return server;
+}
+
+if (require.main === module) {
+    startServer();
+}
+
+module.exports = {
+    PUBLIC_FILES,
+    createRequestHandler,
+    startServer
+};

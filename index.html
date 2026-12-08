@@ -3,18 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Clipbridge - Seamless P2P Clipboard</title>
-    <meta name="description" content="Seamlessly sync your clipboard between devices using a web-based interface.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <title>Clipbridge - Encrypted P2P Clipboard</title>
+    <meta name="description" content="Seamlessly sync your clipboard between devices using end-to-end encrypted messaging.">
     <meta name="theme-color" content="#8b5cf6">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.json">
-    <!-- QR Code Generator CDN -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <!-- MQTT for Cloud Relay Connection -->
-    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <script src="vendor/qrcode.min.js"></script>
+    <script src="vendor/mqtt.min.js"></script>
+    <script src="security.js"></script>
 </head>
 <body>
     <div class="background-blobs">
@@ -24,8 +25,8 @@
 
     <main class="container glass-panel">
         <header>
-            <h1>Clipbridge <span class="badge">P2P</span></h1>
-            <p>Seamlessly sync your clipboard between devices.</p>
+            <h1>Clipbridge <span class="badge">E2EE</span></h1>
+            <p>End-to-end encrypted clipboard sync between two verified devices.</p>
         </header>
 
         <section class="connection-panel" id="connectionPanel">
@@ -34,18 +35,23 @@
                 <span id="statusText">Initializing...</span>
             </div>
 
-            <div class="pairing-container">
+            <div class="pairing-container" id="pairingContainer">
                 <div class="host-section">
-                    <h3>Your Device ID</h3>
+                    <h3>Your Pairing Code</h3>
                     <div class="device-id-box">
-                        <code id="myPeerId">Loading...</code>
-                        <button id="copyIdBtn" class="icon-btn" title="Copy ID">
+                        <code id="myPeerId">Generating...</code>
+                        <button id="copyIdBtn" class="icon-btn" type="button" title="Copy Pairing Code" aria-label="Copy Pairing Code">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                         </button>
+                        <button id="rotateCodeBtn" class="icon-btn" type="button" title="Rotate Pairing Code" aria-label="Rotate Pairing Code">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                        </button>
                     </div>
+                    <p id="pairingExpiry" class="hint expiry-text">Expires in 05:00</p>
                     <div id="qrcode" class="qr-container"></div>
-                    <a id="pairingLink" class="pairing-link" href="#" hidden>Open pairing link</a>
-                    <p class="hint">Scan on mobile to connect</p>
+                    <a id="pairingLink" class="pairing-link" href="#" rel="noopener noreferrer" hidden>Open pairing link</a>
+                    <button id="copyLinkBtn" class="secondary-btn" type="button">Copy Pairing Link</button>
+                    <p class="hint">Scan on mobile to pair (256-bit key stays in URL #fragment)</p>
                 </div>
 
                 <div class="divider">OR</div>
@@ -53,8 +59,8 @@
                 <div class="connect-section">
                     <h3>Connect to Device</h3>
                     <div class="input-group">
-                        <input type="text" id="targetPeerId" placeholder="Enter remote Device ID">
-                        <button id="connectBtn" class="primary-btn">Connect</button>
+                        <input type="text" id="targetPeerId" placeholder="Paste #k= pairing link or 256-bit code" autocomplete="off" spellcheck="false">
+                        <button id="connectBtn" class="primary-btn" type="button">Connect</button>
                         <button id="scanBtn" class="secondary-btn" type="button">Scan QR code</button>
                     </div>
                     <div id="scannerPanel" class="scanner-panel hidden">
@@ -64,23 +70,43 @@
                     </div>
                 </div>
             </div>
+
+            <div id="verificationPanel" class="verification-panel hidden">
+                <h3>Verify Security Code</h3>
+                <p class="hint">Confirm with <strong id="verifyPeerLabel">Partner</strong> that both devices show the exact same 6-digit code:</p>
+                <div class="sas-box">
+                    <code id="sasCode">------</code>
+                </div>
+                <p id="verifyWaitStatus" class="hint"></p>
+                <div class="verify-actions">
+                    <button id="confirmSasBtn" class="primary-btn" type="button">Confirm Code Matches</button>
+                    <button id="rejectSasBtn" class="danger-btn" type="button">Reject & Rotate Code</button>
+                </div>
+            </div>
         </section>
 
         <section class="clipboard-panel hidden" id="clipboardPanel">
             <div class="panel-header">
                 <h2>Clipboard History</h2>
                 <div class="controls">
-                    <button id="downloadAppBtn" class="secondary-btn">💻 Download Desktop App</button>
-                    <button id="installAppBtn" class="secondary-btn" style="display: none;">📱 Install App</button>
-                    <button id="syncBtn" class="primary-btn">📋 Sync Clipboard</button>
-                    <button id="disconnectBtn" class="danger-btn">Disconnect</button>
+                    <button id="downloadAppBtn" class="secondary-btn" type="button">💻 Download Desktop App</button>
+                    <button id="installAppBtn" class="secondary-btn hidden" type="button">📱 Install App</button>
+                    <button id="pauseSyncBtn" class="secondary-btn" type="button">Pause Sync</button>
+                    <button id="syncBtn" class="primary-btn" type="button">📋 Sync Clipboard</button>
+                    <button id="disconnectBtn" class="danger-btn" type="button">Disconnect</button>
                 </div>
             </div>
+            <div class="sync-controls-bar">
+                <label class="toggle-label" for="autoSendToggle">
+                    <input type="checkbox" id="autoSendToggle">
+                    <span>Auto-send clipboard (opt-in — keep off when copying passwords)</span>
+                </label>
+            </div>
             <div class="sync-hint">
-                <p>💡 After copying from another app, click "Sync Clipboard" to send it to your partner</p>
+                <p>🔒 End-to-end encrypted. Click "Sync Clipboard" to send, or enable opt-in auto-send above.</p>
             </div>
             <div class="history-stack" id="historyStack">
-                <!-- Items will be injected here via JS -->
+                <!-- Items will be injected here via safe DOM methods -->
             </div>
         </section>
 
@@ -89,7 +115,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h2>Download Desktop App</h2>
-                    <button class="close-modal" id="closeModal">&times;</button>
+                    <button class="close-modal" id="closeModal" type="button" aria-label="Close modal">&times;</button>
                 </div>
                 <div class="modal-body">
                     <p>The desktop app works in the background and syncs clipboard automatically!</p>
@@ -98,19 +124,19 @@
                             <div class="platform-icon">🪟</div>
                             <h3>Windows</h3>
                             <p>Download the .exe installer</p>
-                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" class="download-link">Download from GitHub</a>
+                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" rel="noopener noreferrer" class="download-link">Download from GitHub</a>
                         </div>
                         <div class="platform-card">
                             <div class="platform-icon">🍎</div>
                             <h3>macOS</h3>
                             <p>Download the .dmg file</p>
-                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" class="download-link">Download from GitHub</a>
+                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" rel="noopener noreferrer" class="download-link">Download from GitHub</a>
                         </div>
                         <div class="platform-card">
                             <div class="platform-icon">🐧</div>
                             <h3>Linux</h3>
                             <p>Download .AppImage or .deb</p>
-                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" class="download-link">Download from GitHub</a>
+                            <a href="https://github.com/Bhavish49/clipbridge/releases" target="_blank" rel="noopener noreferrer" class="download-link">Download from GitHub</a>
                         </div>
                     </div>
                     <div class="build-instructions">

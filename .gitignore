@@ -1,0 +1,5 @@
+node_modules/
+.cert/
+dist/
+.gravitas/
+*.log
