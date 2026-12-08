@@ -13,6 +13,7 @@ const PUBLIC_FILES = new Map([
     ['/app.js', 'app.js'],
     ['/security.js', 'security.js'],
     ['/src/crypto.js', 'src/crypto.js'],
+    ['/src/scanner.js', 'src/scanner.js'],
     ['/sw.js', 'sw.js'],
     ['/manifest.json', 'manifest.json'],
     ['/assets/icon.svg', 'assets/icon.svg'],

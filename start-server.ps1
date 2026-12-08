@@ -12,6 +12,7 @@ $publicFiles = @{
     "/app.js"                      = @{ File = "app.js";                      Mime = "application/javascript; charset=utf-8" }
     "/security.js"                 = @{ File = "security.js";                 Mime = "application/javascript; charset=utf-8" }
     "/src/crypto.js"               = @{ File = "src\crypto.js";               Mime = "application/javascript; charset=utf-8" }
+    "/src/scanner.js"              = @{ File = "src\scanner.js";              Mime = "application/javascript; charset=utf-8" }
     "/sw.js"                       = @{ File = "sw.js";                       Mime = "application/javascript; charset=utf-8" }
     "/manifest.json"               = @{ File = "manifest.json";               Mime = "application/json; charset=utf-8" }
     "/assets/icon.svg"             = @{ File = "assets\icon.svg";             Mime = "image/svg+xml" }
