@@ -15,6 +15,7 @@ $publicFiles = @{
     "/src/network.js"              = @{ File = "src\network.js";              Mime = "application/javascript; charset=utf-8" }
     "/src/clipboard.js"            = @{ File = "src\clipboard.js";            Mime = "application/javascript; charset=utf-8" }
     "/src/scanner.js"              = @{ File = "src\scanner.js";              Mime = "application/javascript; charset=utf-8" }
+    "/src/ui.js"                   = @{ File = "src\ui.js";                   Mime = "application/javascript; charset=utf-8" }
     "/sw.js"                       = @{ File = "sw.js";                       Mime = "application/javascript; charset=utf-8" }
     "/manifest.json"               = @{ File = "manifest.json";               Mime = "application/json; charset=utf-8" }
     "/assets/icon.svg"             = @{ File = "assets\icon.svg";             Mime = "image/svg+xml" }

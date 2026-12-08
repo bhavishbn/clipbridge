@@ -15,6 +15,7 @@ const PRECACHE_REL_PATHS = [
     './src/network.js',
     './src/clipboard.js',
     './src/scanner.js',
+    './src/ui.js',
     './manifest.json',
     './vendor/mqtt.min.js',
     './vendor/qrcode.min.js',
