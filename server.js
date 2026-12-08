@@ -14,6 +14,7 @@ const PUBLIC_FILES = new Map([
     ['/security.js', 'security.js'],
     ['/src/crypto.js', 'src/crypto.js'],
     ['/src/network.js', 'src/network.js'],
+    ['/src/clipboard.js', 'src/clipboard.js'],
     ['/src/scanner.js', 'src/scanner.js'],
     ['/sw.js', 'sw.js'],
     ['/manifest.json', 'manifest.json'],

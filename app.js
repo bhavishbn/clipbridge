@@ -2,8 +2,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const sec = window.ClipbridgeSecurity;
     const cryptoMod = window.ClipbridgeCrypto;
     const netMod = window.ClipbridgeNetwork;
+    const clipboardMod = window.ClipbridgeClipboard;
     const scannerMod = window.ClipbridgeScanner;
-    if (!sec || !cryptoMod || !netMod || !scannerMod) {
+    if (!sec || !cryptoMod || !netMod || !clipboardMod || !scannerMod) {
         console.error('Clipbridge core module failed to load');
         return;
     }
@@ -142,9 +143,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let lastAutoSendErrorKey = '';
     let clipboardReadInProgress = false;
     let pendingSharedItem = null;
-
-    let activeOutboundTransfer = null;
-    const inboundTransfers = new Map();
 
     function getDeviceLabel() {
         if (desktopApi) {
@@ -880,14 +878,27 @@ document.addEventListener('DOMContentLoaded', () => {
         partnerLwtDropped = false;
     }
 
+    const transferManager = clipboardMod.createFileTransferManager({
+        sec,
+        getActiveController,
+        publishPacket,
+        isReady: () => isBrokerConnected() && partnerConnected && isSessionPaired(),
+        isPaused: () => syncPaused,
+        onProgress: (label, pct) => {
+            transferProgressBox.classList.remove('hidden');
+            transferLabel.textContent = label;
+            transferProgressBar.value = pct;
+        },
+        onHideProgress: () => {
+            transferProgressBox.classList.add('hidden');
+            transferProgressBar.value = 0;
+        },
+        onNotify: (msg) => showNotification(msg),
+        onFileReady: (content, dir) => addToHistory(content, dir)
+    });
+
     function clearActiveFileTransfers() {
-        if (activeOutboundTransfer) {
-            activeOutboundTransfer.cancelled = true;
-            activeOutboundTransfer = null;
-        }
-        inboundTransfers.clear();
-        transferProgressBox.classList.add('hidden');
-        transferProgressBar.value = 0;
+        transferManager.clearAll();
     }
 
     async function rotateHostPairing(reason) {
@@ -1032,86 +1043,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    async function handleIncomingFileMessage(msg) {
-        if (msg.type === 'file_start') {
-            if (inboundTransfers.size >= 2) {
-                showNotification('Too many concurrent file transfers');
-                return;
-            }
-            inboundTransfers.set(msg.transferId, {
-                fileName: msg.fileName,
-                mimeType: msg.mimeType,
-                totalBytes: msg.totalBytes,
-                totalChunks: msg.totalChunks,
-                sha256Hex: msg.sha256Hex,
-                chunks: new Array(msg.totalChunks),
-                receivedCount: 0,
-                receivedBytes: 0
-            });
-            transferProgressBox.classList.remove('hidden');
-            transferLabel.textContent = `Receiving ${msg.fileName} (0%)...`;
-            transferProgressBar.value = 0;
-            return;
-        }
-
-        if (msg.type === 'file_cancel') {
-            if (inboundTransfers.delete(msg.transferId)) {
-                if (inboundTransfers.size === 0 && !activeOutboundTransfer) {
-                    transferProgressBox.classList.add('hidden');
-                }
-                showNotification('Partner cancelled file transfer');
-            }
-            return;
-        }
-
-        if (msg.type === 'file_chunk') {
-            const transfer = inboundTransfers.get(msg.transferId);
-            if (!transfer) return;
-            if (msg.chunkIndex >= transfer.totalChunks || transfer.chunks[msg.chunkIndex]) {
-                return;
-            }
-            const chunkBytes = sec.base64ToBytes(msg.dataB64);
-            if (transfer.receivedBytes + chunkBytes.length > transfer.totalBytes) {
-                inboundTransfers.delete(msg.transferId);
-                transferProgressBox.classList.add('hidden');
-                showNotification('File transfer aborted: size mismatch');
-                return;
-            }
-            transfer.chunks[msg.chunkIndex] = chunkBytes;
-            transfer.receivedCount += 1;
-            transfer.receivedBytes += chunkBytes.length;
-
-            const pct = Math.round((transfer.receivedCount / transfer.totalChunks) * 100);
-            transferLabel.textContent = `Receiving ${transfer.fileName} (${pct}%)...`;
-            transferProgressBar.value = pct;
-
-            if (transfer.receivedCount === transfer.totalChunks) {
-                inboundTransfers.delete(msg.transferId);
-                if (!activeOutboundTransfer && inboundTransfers.size === 0) {
-                    transferProgressBox.classList.add('hidden');
-                }
-                try {
-                    const combined = await sec.assembleAndVerifyFile({
-                        expectedBytes: transfer.totalBytes,
-                        expectedSha256Hex: transfer.sha256Hex,
-                        chunks: transfer.chunks
-                    });
-                    const blob = new Blob([combined], { type: transfer.mimeType });
-                    const objectUrl = URL.createObjectURL(blob);
-                    addToHistory({
-                        type: 'file',
-                        data: transfer.fileName,
-                        fileName: transfer.fileName,
-                        mimeType: transfer.mimeType,
-                        totalBytes: transfer.totalBytes,
-                        objectUrl
-                    }, 'received');
-                    showNotification(`Received file: ${transfer.fileName}`);
-                } catch (err) {
-                    showNotification(err.message || 'File verification failed');
-                }
-            }
-        }
+    function handleIncomingFileMessage(msg) {
+        return transferManager.handleIncoming(msg);
     }
 
     async function handleControlAndSessionEvent(result) {
@@ -1841,107 +1774,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // File Transfer (Picker & Drag-Drop, Chunked, Encrypted)
-    async function sendFile(file) {
-        if (!file) return;
-        if (syncPaused) {
-            showNotification('Sync is paused. Resume sync to send files.');
-            return;
-        }
-        if (!isBrokerConnected() || !partnerConnected || !isSessionPaired()) {
-            showNotification('Not connected to verified partner');
-            return;
-        }
-        if (activeOutboundTransfer) {
-            showNotification('A file transfer is already in progress');
-            return;
-        }
-        if (file.size === 0) {
-            showNotification('Cannot send an empty file');
-            return;
-        }
-        if (file.size > sec.MAX_FILE_SIZE_BYTES) {
-            showNotification(`File exceeds ${Math.floor(sec.MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit`);
-            return;
-        }
-
-        const fileName = sec.sanitizeFileName(file.name);
-        const mimeType = sec.sanitizeMimeType(file.type);
-        const transferId = sec.generateRandomId(16);
-        const rawBytes = new Uint8Array(await file.arrayBuffer());
-        const totalBytes = rawBytes.length;
-        const totalChunks = Math.ceil(totalBytes / sec.FILE_CHUNK_RAW_BYTES);
-        const sha256Hex = await sec.sha256Hex(rawBytes);
-
-        activeOutboundTransfer = { transferId, cancelled: false };
-        transferProgressBox.classList.remove('hidden');
-        transferLabel.textContent = `Sending ${fileName} (0%)...`;
-        transferProgressBar.value = 0;
-
-        const ctrl = getActiveController();
-        try {
-            const startPkt = await ctrl.sendSessionMessage({
-                v: sec.PROTOCOL_VERSION,
-                type: 'file_start',
-                transferId,
-                fileName,
-                mimeType,
-                totalBytes,
-                totalChunks,
-                sha256Hex
-            });
-            await publishPacket(startPkt);
-
-            for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-                if (!activeOutboundTransfer || activeOutboundTransfer.cancelled || syncPaused || !isSessionPaired()) {
-                    try {
-                        const cancelPkt = await ctrl.sendSessionMessage({
-                            v: sec.PROTOCOL_VERSION,
-                            type: 'file_cancel',
-                            transferId,
-                            reason: 'cancelled'
-                        });
-                        await publishPacket(cancelPkt);
-                    } catch (_e) {}
-                    showNotification('File transfer cancelled');
-                    return;
-                }
-                const start = chunkIndex * sec.FILE_CHUNK_RAW_BYTES;
-                const end = Math.min(start + sec.FILE_CHUNK_RAW_BYTES, totalBytes);
-                const dataB64 = sec.bytesToBase64(rawBytes.subarray(start, end));
-                const chunkPkt = await ctrl.sendSessionMessage({
-                    v: sec.PROTOCOL_VERSION,
-                    type: 'file_chunk',
-                    transferId,
-                    chunkIndex,
-                    dataB64
-                });
-                await publishPacket(chunkPkt);
-                const pct = Math.round(((chunkIndex + 1) / totalChunks) * 100);
-                transferLabel.textContent = `Sending ${fileName} (${pct}%)...`;
-                transferProgressBar.value = pct;
-            }
-
-            const blob = new Blob([rawBytes], { type: mimeType });
-            const objectUrl = URL.createObjectURL(blob);
-            addToHistory({
-                type: 'file',
-                data: fileName,
-                fileName,
-                mimeType,
-                totalBytes,
-                objectUrl
-            }, 'sent');
-            showNotification(`Sent encrypted file: ${fileName}`);
-        } catch (err) {
-            showNotification(err.message || 'File transfer failed');
-        } finally {
-            activeOutboundTransfer = null;
-            if (inboundTransfers.size === 0) {
-                transferProgressBox.classList.add('hidden');
-                transferProgressBar.value = 0;
-            }
-        }
+    // File Transfer & Clipboard I/O (delegated to ClipbridgeClipboard)
+    function sendFile(file) {
+        return transferManager.sendFile(file);
     }
 
     sendFileBtn.addEventListener('click', () => {
@@ -1957,9 +1792,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     cancelTransferBtn.addEventListener('click', () => {
-        if (activeOutboundTransfer) {
-            activeOutboundTransfer.cancelled = true;
-        }
+        transferManager.cancelOutbound();
     });
 
     clipboardPanel.addEventListener('dragover', (e) => {
@@ -1982,70 +1815,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Clipboard Logic
-    async function readClipboardContent() {
-        if (desktopApi && desktopApi.readClipboard) {
-            const desktopContent = await desktopApi.readClipboard();
-            if (!desktopContent) return null;
-            if (desktopContent.type === 'image_oversized') {
-                throw new Error(
-                    `Image is too large (${Math.ceil(desktopContent.sizeBytes / 1024)} KB; max ~270 KB raw so encrypted payload stays under 500 KB)`
-                );
-            }
-            if (desktopContent.type === 'image') {
-                sec.validateImageContent(desktopContent.mimeType, desktopContent.data);
-            }
-            return desktopContent;
-        }
-
-        const clipboardItems = await navigator.clipboard.read();
-        for (const item of clipboardItems) {
-            const imageType = item.types.find((type) => sec.ALLOWED_IMAGE_MIMES.includes(type));
-            if (imageType) {
-                const blob = await item.getType(imageType);
-                if (blob.size > sec.MAX_IMAGE_DATA_URL_LENGTH) {
-                    throw new Error(
-                        `Image is too large (${Math.ceil(blob.size / 1024)} KB; max ~270 KB raw so encrypted payload stays under 500 KB)`
-                    );
-                }
-                const base64 = await blobToBase64(blob);
-                sec.validateImageContent(imageType, base64);
-                return {
-                    type: 'image',
-                    data: base64,
-                    mimeType: imageType
-                };
-            }
-            const unsupportedImage = item.types.find((type) => type.startsWith('image/'));
-            if (unsupportedImage) {
-                throw new Error(`Unsupported clipboard image format (${unsupportedImage}). Supported: PNG, JPEG, WebP, GIF.`);
-            }
-            const fileType = item.types.find((type) => type === 'application/x-webkit-file-list');
-            if (fileType) {
-                return {
-                    type: 'file',
-                    data: 'Use Send File or drag-and-drop to transfer files'
-                };
-            }
-        }
-
-        const text = await navigator.clipboard.readText();
-        if (text) {
-            return {
-                type: 'text',
-                data: text
-            };
-        }
-        return null;
-    }
-
-    function blobToBase64(blob) {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-        });
+    function readClipboardContent() {
+        return clipboardMod.readClipboardContent({ sec, desktopApi });
     }
 
     syncBtn.addEventListener('click', async () => {
@@ -2227,108 +1998,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    async function convertImageDataUrlToPngBlob(dataUrl) {
-        const img = new Image();
-        await new Promise((resolve, reject) => {
-            img.onload = resolve;
-            img.onerror = reject;
-            img.src = dataUrl;
+    function writeToClipboard(content) {
+        return clipboardMod.writeToClipboard({
+            sec,
+            desktopApi,
+            content,
+            onNotify: (msg) => showNotification(msg)
         });
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth;
-        canvas.height = img.naturalHeight;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0);
-        return new Promise((resolve, reject) => {
-            canvas.toBlob((blob) => {
-                if (blob) resolve(blob);
-                else reject(new Error('Failed to convert image to PNG'));
-            }, 'image/png');
-        });
-    }
-
-    async function writeToClipboard(content) {
-        try {
-            if (content.type === 'text') {
-                if (desktopApi && desktopApi.writeClipboardText) {
-                    await desktopApi.writeClipboardText(content.data);
-                } else {
-                    await navigator.clipboard.writeText(content.data);
-                }
-                showNotification('Received encrypted text');
-                return;
-            }
-            if (content.type === 'image') {
-                sec.validateImageContent(content.mimeType, content.data);
-                if (desktopApi && desktopApi.writeClipboardImage) {
-                    await desktopApi.writeClipboardImage(content.data);
-                    showNotification('Received encrypted image');
-                    return;
-                }
-                if (content.mimeType === 'image/gif') {
-                    showNotification('Browser clipboard does not preserve GIFs — image saved in history (use Download)');
-                    return;
-                }
-                const blob = content.mimeType === 'image/png'
-                    ? base64ToBlob(content.data, 'image/png')
-                    : await convertImageDataUrlToPngBlob(content.data);
-                await navigator.clipboard.write([
-                    new ClipboardItem({ 'image/png': blob })
-                ]);
-                showNotification('Received encrypted image');
-                return;
-            }
-            if (content.type === 'file') {
-                showNotification('Use the Download button on the file in history');
-            }
-        } catch (err) {
-            if (err && err.name === 'NotAllowedError') {
-                showNotification('Clipboard write blocked while unfocused — click Copy in history');
-            } else {
-                showNotification('Could not write to clipboard — item saved in history (click Copy)');
-            }
-        }
-    }
-
-    function base64ToBlob(dataUrl, mimeType) {
-        sec.validateImageContent(mimeType, dataUrl);
-        const commaIdx = dataUrl.indexOf(',');
-        const byteCharacters = atob(dataUrl.slice(commaIdx + 1));
-        const byteArray = new Uint8Array(byteCharacters.length);
-        for (let i = 0; i < byteCharacters.length; i++) {
-            byteArray[i] = byteCharacters.charCodeAt(i);
-        }
-        return new Blob([byteArray], { type: mimeType });
     }
 
     function downloadImage(base64Data, mimeType) {
-        try {
-            sec.validateImageContent(mimeType, base64Data);
-        } catch (err) {
-            showNotification(err.message || 'Invalid image');
-            return;
-        }
-        const ext = mimeType.split('/')[1];
-        const link = document.createElement('a');
-        link.href = base64Data;
-        link.download = `clipboard-image-${Date.now()}.${ext}`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        showNotification('Image downloaded!');
+        clipboardMod.downloadImage(sec, base64Data, mimeType, (msg) => showNotification(msg));
     }
 
     function downloadFileItem(item) {
-        if (!item.objectUrl) {
-            showNotification('File blob is only available in the session where it was transferred');
-            return;
-        }
-        const link = document.createElement('a');
-        link.href = item.objectUrl;
-        link.download = item.fileName || 'download.bin';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        clipboardMod.downloadFileItem(item, (msg) => showNotification(msg));
     }
 
     // History Management (Search, Pin, Delete, Clear, Encrypted Persistence)
