@@ -318,17 +318,16 @@ try {
     );
     console.log('OVERSIZE IMAGE ERROR:', oversizeNotice);
 
-    // Publish timeout
+    // Publish timeout (drop outgoing encrypted frames on Guest until the 10s publish timeout alert renders)
     await evalJs(
         cdp,
         guestSession,
         `
         (async () => {
             window.__origWsSend = WebSocket.prototype.send;
-            let dropped = false;
+            window.__dropLargeWs = true;
             WebSocket.prototype.send = function (data) {
-                if (!dropped && typeof data !== 'string' && data.byteLength > 20) {
-                    dropped = true;
+                if (window.__dropLargeWs && typeof data !== 'string' && data.byteLength > 100) {
                     return;
                 }
                 return window.__origWsSend.apply(this, arguments);
@@ -350,7 +349,11 @@ try {
         15000,
         'Publish timeout notification'
     );
-    await evalJs(cdp, guestSession, `if (window.__origWsSend) WebSocket.prototype.send = window.__origWsSend;`);
+    await evalJs(
+        cdp,
+        guestSession,
+        `window.__dropLargeWs = false; if (window.__origWsSend) WebSocket.prototype.send = window.__origWsSend;`
+    );
     console.log('PUBLISH TIMEOUT ERROR:', timeoutNotice);
 
     // Pause + Disconnect rotation
