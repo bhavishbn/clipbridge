@@ -21,6 +21,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const historyStack = document.getElementById('historyStack');
     const syncBtn = document.getElementById('syncBtn');
     const disconnectBtn = document.getElementById('disconnectBtn');
+    const shareFileBtn = document.getElementById('shareFileBtn');
+    const shareFileInput = document.getElementById('shareFileInput');
+    const liveConnection = document.getElementById('liveConnection');
+    const liveConnectionText = document.getElementById('liveConnectionText');
 
     // State
     const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
@@ -38,6 +42,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let lastSentClipboardKey = '';
     let lastSentClipboardAt = 0;
     let clipboardReadInProgress = false;
+    const MAX_TRANSFER_BYTES = 8 * 1024 * 1024;
     let cameraStream = null;
     let scanFrame = null;
 
@@ -61,6 +66,7 @@ document.addEventListener('DOMContentLoaded', () => {
         client.on('connect', () => {
             console.log('Connected to MQTT broker');
             isConnected = true;
+            updateLiveConnection();
             
             // As the host, subscribe to our own room
             activeTopic = `clipbridge/room_${myDeviceId}`;
@@ -86,6 +92,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             partnerConnected = true;
                             lastHeartbeat = Date.now();
                             updateStatus('Partner Connected!', true);
+                            updateLiveConnection();
                             connectionPanel.classList.add('hidden');
                             clipboardPanel.classList.remove('hidden');
                             startClipboardCheck();
@@ -98,6 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (data.type === 'pong' || data.type === 'heartbeat') {
                             partnerConnected = true;
                             lastHeartbeat = Date.now();
+                            updateLiveConnection();
                             if (data.type === 'heartbeat') {
                                 sendHeartbeat('heartbeat');
                             }
@@ -108,6 +116,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (data.type === 'disconnect') {
                             partnerConnected = false;
                             updateStatus('Partner Disconnected', true);
+                            updateLiveConnection();
                             showNotification('Partner has disconnected');
                             return;
                         }
@@ -117,7 +126,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             const content = {
                                 type: data.type || 'text',
                                 data: data.payload,
-                                mimeType: data.mimeType || null
+                                mimeType: data.mimeType || null,
+                                name: data.name || null,
+                                status: 'sent'
                             };
                             addToHistory(content, 'received');
                             writeToClipboard(content);
@@ -139,6 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
         client.on('offline', () => {
             isConnected = false;
             partnerConnected = false;
+            updateLiveConnection();
             updateStatus('Offline - Reconnecting...', false);
             stopHeartbeat();
             stopClipboardCheck();
@@ -272,6 +284,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 partnerConnected = true;
                 lastHeartbeat = Date.now();
                 updateStatus('Connected & Linked!', true);
+                updateLiveConnection();
                 // Switch UI
                 connectionPanel.classList.add('hidden');
                 clipboardPanel.classList.remove('hidden');
@@ -312,6 +325,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function updateLiveConnection() {
+        if (!liveConnection) return;
+        const state = !isConnected ? 'offline' : partnerConnected ? 'connected' : 'waiting';
+        liveConnection.dataset.state = state;
+        liveConnectionText.textContent = state === 'connected' ? 'Connected to partner' : state === 'waiting' ? 'Relay connected · waiting for partner' : 'Reconnecting to relay…';
+    }
+
     disconnectBtn.addEventListener('click', () => {
         // Send disconnect notification to partner
         if (partnerConnected && isConnected) {
@@ -347,6 +367,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (Date.now() - lastHeartbeat > 10000) {
                     partnerConnected = false;
                     updateStatus('Partner Disconnected', true);
+                    updateLiveConnection();
                     showNotification('Partner has disconnected');
                 } else {
                     sendHeartbeat('heartbeat');
@@ -440,28 +461,14 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const clipboardItems = await navigator.clipboard.read();
             for (const item of clipboardItems) {
-                // Check for images
-                const imageType = item.types.find(type => type.startsWith('image/'));
-                if (imageType) {
-                    const blob = await item.getType(imageType);
-                    const base64 = await blobToBase64(blob);
-                    return {
-                        type: 'image',
-                        data: base64,
-                        mimeType: imageType
-                    };
-                }
-
-                // Check for files
-                const fileType = item.types.find(type => type === 'application/x-webkit-file-list');
-                if (fileType) {
-                    const files = await item.getType(fileType);
-                    // File list is not directly accessible via clipboard in most browsers
-                    // This is a browser limitation
-                    return {
-                        type: 'file',
-                        data: 'File copying not supported in web browsers due to security restrictions'
-                    };
+                const dataType = item.types.find(type => type.startsWith('image/')) || item.types.find(type => type !== 'text/plain' && type !== 'text/html');
+                if (dataType) {
+                    const blob = await item.getType(dataType);
+                    if (blob.size > MAX_TRANSFER_BYTES) {
+                        showNotification('Clipboard item is larger than the 8 MB transfer limit');
+                        return null;
+                    }
+                    return { type: dataType.startsWith('image/') ? 'image' : 'file', data: await blobToBase64(blob), mimeType: dataType, name: `clipboard.${extensionForMime(dataType)}` };
                 }
             }
 
@@ -478,6 +485,24 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         return null;
     }
+
+    function extensionForMime(mimeType) {
+        const known = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf', 'application/zip': 'zip' };
+        return known[mimeType] || (mimeType.split('/')[1] || 'bin').replace(/[^a-z0-9.+-]/gi, '');
+    }
+
+    shareFileBtn.addEventListener('click', () => shareFileInput.click());
+    shareFileInput.addEventListener('change', async () => {
+        for (const file of shareFileInput.files) {
+            if (file.size > MAX_TRANSFER_BYTES) {
+                showNotification(`${file.name} exceeds the 8 MB transfer limit`);
+                continue;
+            }
+            const content = { type: file.type.startsWith('image/') ? 'image' : 'file', data: await blobToBase64(file), mimeType: file.type || 'application/octet-stream', name: file.name };
+            sendClipboardData(content);
+        }
+        shareFileInput.value = '';
+    });
 
     function blobToBase64(blob) {
         return new Promise((resolve, reject) => {
@@ -498,7 +523,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const content = await readClipboardContent();
             if (content) {
                 if (sendClipboardData(content)) {
-                    addToHistory(content, 'sent');
                     showNotification(`${content.type.charAt(0).toUpperCase() + content.type.slice(1)} synced!`);
                 } else {
                     showNotification('That clipboard item was already sent');
@@ -542,7 +566,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!content || content.data === lastClipboardContent) return;
             if (sendClipboardData(content)) {
                 lastClipboardContent = content.data;
-                addToHistory(content, 'sent');
             }
         } catch (err) {
             console.warn('Clipboard check failed:', err);
@@ -565,25 +588,33 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function sendClipboardData(content) {
+    function sendClipboardData(content, allowRetry = false) {
         if (isConnected && partnerConnected && activeTopic) {
             const contentKey = `${content.type}:${content.mimeType || ''}:${content.data}`;
             const now = Date.now();
-            if (contentKey === lastSentClipboardKey && now - lastSentClipboardAt < 5000) {
+            if (!allowRetry && contentKey === lastSentClipboardKey && now - lastSentClipboardAt < 5000) {
                 return false;
             }
+            const item = addToHistory(content, 'sent', 'sending');
+            if (!item) return false;
             const payload = JSON.stringify({
                 sender: myClientId,
                 type: content.type,
                 payload: content.data,
-                mimeType: content.mimeType || null
+                mimeType: content.mimeType || null,
+                name: content.name || null
             });
-            client.publish(activeTopic, payload, { qos: 1 });
+            client.publish(activeTopic, payload, { qos: 1 }, (error) => {
+                item.status = error ? 'failed' : 'sent';
+                item.error = error ? error.message : '';
+                renderHistory();
+            });
             lastSentClipboardKey = contentKey;
             lastSentClipboardAt = now;
             lastClipboardContent = content.data;
             return true;
         } else {
+            addToHistory(content, 'sent', 'failed');
             showNotification('Not connected to partner');
             return false;
         }
@@ -601,7 +632,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     })
                 ]);
             } else if (content.type === 'file') {
-                showNotification('File copying not supported in web browsers');
+                downloadFile(content.data, content.mimeType, content.name);
                 return;
             }
         } catch (err) {
@@ -628,25 +659,38 @@ document.addEventListener('DOMContentLoaded', () => {
         return new Blob(byteArrays, { type: mimeType });
     }
 
-    function downloadImage(base64Data, mimeType) {
+    function downloadFile(base64Data, mimeType, name) {
         const link = document.createElement('a');
         link.href = base64Data;
-        link.download = `clipboard-image-${Date.now()}.${mimeType.split('/')[1] || 'png'}`;
+        link.download = name || `clipbridge-${Date.now()}.${extensionForMime(mimeType || 'application/octet-stream')}`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        showNotification('Image downloaded!');
+        showNotification('Download started');
     }
 
     // History Stack Logic
-    function addToHistory(content, direction) {
-        if (history.length > 0 && history[0].data === content.data) return;
+    function addToHistory(content, direction, status = 'sent') {
+        const existing = history.find(item => item.direction === direction && item.data === content.data && item.type === content.type && item.status === 'sending');
+        if (existing) return existing;
+        if (status === 'sending') {
+            const retryItem = history.find(item => item.direction === direction && item.data === content.data && item.type === content.type && item.status === 'failed');
+            if (retryItem) {
+                retryItem.status = 'sending';
+                retryItem.error = '';
+                renderHistory();
+                return retryItem;
+            }
+        }
+        if (history.length > 0 && history[0].data === content.data && history[0].type === content.type && history[0].direction === direction) return null;
 
         const item = {
             type: content.type,
             data: content.data,
             mimeType: content.mimeType || null,
+            name: content.name || null,
             direction: direction,
+            status,
             timestamp: new Date()
         };
 
@@ -655,6 +699,7 @@ document.addEventListener('DOMContentLoaded', () => {
             history.pop();
         }
         renderHistory();
+        return item;
     }
 
     function renderHistory() {
@@ -675,6 +720,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 : '<span style="color: var(--success);">↓ Received</span>';
 
             const typeBadge = `<span class="type-badge">${item.type.charAt(0).toUpperCase() + item.type.slice(1)}</span>`;
+            const transferState = item.direction === 'sent'
+                ? `<span class="transfer-state ${item.status || 'sent'}">${item.status === 'sending' ? 'Sending…' : item.status === 'failed' ? 'Not sent' : 'Sent'}</span>`
+                : '';
+            const retryBtnHtml = item.direction === 'sent' && item.status === 'failed'
+                ? `<button class="retry-item-btn secondary-btn" data-index="${index}" type="button">Try again</button>`
+                : '';
 
             let contentHtml = '';
 
@@ -687,7 +738,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (item.type === 'file') {
                 contentHtml = `
                     <div class="history-file">
-                        <span>📁 ${item.data}</span>
+                        <span>📁 ${escapeHtml(item.name || 'Shared file')}</span>
                     </div>
                 `;
             } else {
@@ -719,8 +770,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
             }
 
-            const downloadBtnHtml = item.type === 'image'
-                ? `<button class="icon-btn download-item-btn" title="Download image" data-index="${index}">
+            const downloadBtnHtml = item.type === 'image' || item.type === 'file'
+                ? `<button class="icon-btn download-item-btn" title="Download file" data-index="${index}">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                    </button>`
                 : '';
@@ -728,13 +779,14 @@ document.addEventListener('DOMContentLoaded', () => {
             el.innerHTML = `
                 <div class="history-content">
                     ${contentHtml}
-                    <div class="history-time">${dirIcon} • ${timeStr} ${typeBadge}</div>
+                    <div class="history-time">${dirIcon} • ${timeStr} ${typeBadge} ${transferState}</div>
                 </div>
                 <div class="history-actions">
                     <button class="icon-btn copy-item-btn" title="Copy to clipboard" data-index="${index}">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                     </button>
                     ${downloadBtnHtml}
+                    ${retryBtnHtml}
                 </div>
             `;
             historyStack.appendChild(el);
@@ -764,7 +816,14 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.addEventListener('click', (e) => {
                 const index = e.currentTarget.getAttribute('data-index');
                 const item = history[index];
-                downloadImage(item.data, item.mimeType);
+                downloadFile(item.data, item.mimeType, item.name);
+            });
+        });
+
+        document.querySelectorAll('.retry-item-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const item = history[Number(e.currentTarget.dataset.index)];
+                if (item) sendClipboardData(item, true);
             });
         });
 

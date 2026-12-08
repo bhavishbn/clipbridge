@@ -7,6 +7,7 @@ Seamlessly sync your clipboard between devices (laptop ↔ mobile) using a web-b
 Ever copied something on your laptop and needed it on your phone? Or found code on your phone that you needed on your computer? Clipbridge solves this problem by:
 
 - **Instantly transfer text** between devices without messaging apps
+- **Share images and files** from the app with the Share files button
 - **Copy code snippets** from phone to laptop for development
 - **Share links** from laptop to phone for social media
 - **Send addresses** from laptop to phone for navigation
@@ -49,8 +50,9 @@ This opens two windows and gives you an HTTPS URL like `https://xxxx.ngrok-free.
 
 Once connected:
 - Both devices show "Partner Connected" status
-- **Copy any text** on either device
-- It **automatically syncs** to the other device
+- **Copy text** on either device; supported clipboard images also sync automatically
+- Use **Share files** to send selected files and photos
+- Received files can be downloaded from clipboard history
 - See clipboard history with timestamps
 
 ### Step 5: Manual Sync (Optional)
@@ -69,6 +71,7 @@ Click "Disconnect" button to stop syncing and return to waiting for new connecti
 - Real-time sync via MQTT
 - QR code connection for easy mobile pairing
 - Clipboard history (last 7 items)
+- Image and file sharing (up to 8 MB per item)
 - Auto-sync on copy events
 - Connection status with heartbeat monitoring
 - Partner disconnect detection

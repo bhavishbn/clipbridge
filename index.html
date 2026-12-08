@@ -67,11 +67,16 @@
         </section>
 
         <section class="clipboard-panel hidden" id="clipboardPanel">
+            <div class="live-connection" id="liveConnection" role="status" aria-live="polite">
+                <span class="live-connection-dot"></span><span id="liveConnectionText">Connecting…</span>
+            </div>
             <div class="panel-header">
                 <h2>Clipboard History</h2>
                 <div class="controls">
                     <button id="downloadAppBtn" class="secondary-btn">💻 Download Desktop App</button>
                     <button id="installAppBtn" class="secondary-btn" style="display: none;">📱 Install App</button>
+                    <button id="shareFileBtn" class="secondary-btn" type="button">📎 Share files</button>
+                    <input id="shareFileInput" type="file" multiple webkitdirectory directory hidden>
                     <button id="syncBtn" class="primary-btn">📋 Sync Clipboard</button>
                     <button id="disconnectBtn" class="danger-btn">Disconnect</button>
                 </div>

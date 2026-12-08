@@ -143,6 +143,12 @@ header p {
     margin: 0 auto;
 }
 
+.live-connection { display:flex; align-items:center; gap:10px; padding:11px 16px; border-radius:12px; background:rgba(0,0,0,.25); border:1px solid rgba(255,255,255,.1); font-size:.9rem; font-weight:600; }
+.live-connection-dot { width:10px; height:10px; border-radius:50%; background:#f59e0b; box-shadow:0 0 0 4px rgba(245,158,11,.16); }
+.live-connection[data-state="connected"] .live-connection-dot { background:#10b981; box-shadow:0 0 0 4px rgba(16,185,129,.18); animation:livePulse 1.8s infinite; }
+.live-connection[data-state="offline"] .live-connection-dot { background:#ef4444; box-shadow:0 0 0 4px rgba(239,68,68,.16); }
+@keyframes livePulse { 50% { box-shadow:0 0 0 8px rgba(16,185,129,0); } }
+
 .pulse-dot {
     width: 12px;
     height: 12px;
@@ -491,6 +497,11 @@ button {
     background: rgba(255, 255, 255, 0.2);
     transform: scale(1.05);
 }
+.transfer-state { margin-left:6px; font-weight:600; }
+.transfer-state.sending { color:#fbbf24; }
+.transfer-state.sent { color:#34d399; }
+.transfer-state.failed { color:#f87171; }
+.retry-item-btn { padding:6px 10px; white-space:nowrap; }
 
 @keyframes slideIn {
     from { opacity: 0; transform: translateY(-10px); }
