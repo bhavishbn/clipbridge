@@ -20,7 +20,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const scannerPanel = document.getElementById('scannerPanel');
     const scannerVideo = document.getElementById('scannerVideo');
     const scannerHint = document.getElementById('scannerHint');
+    const qrImageBtn = document.getElementById('qrImageBtn');
     const qrImageInput = document.getElementById('qrImageInput');
+    const connectError = document.getElementById('connectError');
+    const themeToggleBtn = document.getElementById('themeToggleBtn');
+    const themeIconSun = document.getElementById('themeIconSun');
+    const themeIconMoon = document.getElementById('themeIconMoon');
+    const themeToggleText = document.getElementById('themeToggleText');
+    const toastRegion = document.getElementById('toastRegion');
+    const statusIndicator = document.getElementById('statusIndicator');
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
 
     const sharedBanner = document.getElementById('sharedBanner');
     const sharedBannerText = document.getElementById('sharedBannerText');
@@ -35,6 +44,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const historyPassphraseInput = document.getElementById('historyPassphraseInput');
     const confirmPassphraseBtn = document.getElementById('confirmPassphraseBtn');
     const cancelPassphraseBtn = document.getElementById('cancelPassphraseBtn');
+    const passphraseError = document.getElementById('passphraseError');
 
     const pairingContainer = document.getElementById('pairingContainer');
     const verificationPanel = document.getElementById('verificationPanel');
@@ -50,6 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const brokerUrlInput = document.getElementById('brokerUrlInput');
     const saveBrokerBtn = document.getElementById('saveBrokerBtn');
     const resetBrokerBtn = document.getElementById('resetBrokerBtn');
+    const brokerError = document.getElementById('brokerError');
     const desktopSettingsCard = document.getElementById('desktopSettingsCard');
     const autoLaunchToggle = document.getElementById('autoLaunchToggle');
     const desktopShortcutsInfo = document.getElementById('desktopShortcutsInfo');
@@ -87,6 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const BROKER_STORAGE_KEY = 'clipbridge_broker_url_v1';
     const TRUSTED_STORAGE_KEY = 'clipbridge_trusted_devices_v1';
     const HISTORY_STORAGE_KEY = 'clipbridge_encrypted_history_v1';
+    const THEME_STORAGE_KEY = 'clipbridge_theme_v1';
     const PUBLISH_TIMEOUT_MS = 10000;
     const HEARTBEAT_INTERVAL_MS = 20000;
     const HEARTBEAT_TIMEOUT_MS = 90000;
@@ -177,14 +189,82 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function createSvgIcon(paths, strokeColor = 'currentColor') {
+    function setInlineError(el, message) {
+        if (!el) return;
+        if (message) {
+            el.textContent = message;
+            el.classList.remove('hidden');
+        } else {
+            el.textContent = '';
+            el.classList.add('hidden');
+        }
+    }
+
+    function applyTheme(theme, persist = false) {
+        const nextTheme = theme === 'light' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', nextTheme);
+        if (themeColorMeta) {
+            themeColorMeta.setAttribute('content', nextTheme === 'light' ? '#f3f5f9' : '#111827');
+        }
+        if (themeToggleBtn) {
+            themeToggleBtn.setAttribute('aria-pressed', String(nextTheme === 'light'));
+            themeToggleBtn.setAttribute(
+                'aria-label',
+                nextTheme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'
+            );
+        }
+        if (themeIconSun && themeIconMoon && themeToggleText) {
+            if (nextTheme === 'light') {
+                themeIconSun.classList.add('hidden');
+                themeIconMoon.classList.remove('hidden');
+                themeToggleText.textContent = 'Dark';
+            } else {
+                themeIconSun.classList.remove('hidden');
+                themeIconMoon.classList.add('hidden');
+                themeToggleText.textContent = 'Light';
+            }
+        }
+        if (persist) {
+            try {
+                localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+            } catch (_err) {}
+        }
+    }
+
+    function initTheme() {
+        let preferred = 'dark';
+        try {
+            const saved = localStorage.getItem(THEME_STORAGE_KEY);
+            if (saved === 'light' || saved === 'dark') {
+                preferred = saved;
+            } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+                preferred = 'light';
+            }
+        } catch (_err) {
+            if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+                preferred = 'light';
+            }
+        }
+        applyTheme(preferred, false);
+        if (themeToggleBtn) {
+            themeToggleBtn.addEventListener('click', () => {
+                const current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+                applyTheme(current === 'light' ? 'dark' : 'light', true);
+            });
+        }
+    }
+
+    function createSvgIcon(paths, strokeColor = 'currentColor', size = 16) {
         const svg = document.createElementNS(SVG_NS, 'svg');
-        svg.setAttribute('width', '18');
-        svg.setAttribute('height', '18');
+        svg.setAttribute('width', String(size));
+        svg.setAttribute('height', String(size));
         svg.setAttribute('viewBox', '0 0 24 24');
         svg.setAttribute('fill', 'none');
         svg.setAttribute('stroke', strokeColor);
-        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-width', '1.75');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
         paths.forEach((def) => {
             const node = document.createElementNS(SVG_NS, def.tag);
             Object.entries(def.attrs).forEach(([k, v]) => node.setAttribute(k, v));
@@ -214,6 +294,32 @@ document.addEventListener('DOMContentLoaded', () => {
         { tag: 'path', attrs: { d: 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' } },
         { tag: 'path', attrs: { d: 'M10 11v6' } },
         { tag: 'path', attrs: { d: 'M14 11v6' } }
+    ];
+    const FILE_ICON_PATHS = [
+        { tag: 'path', attrs: { d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z' } },
+        { tag: 'path', attrs: { d: 'M14 2v4a2 2 0 0 0 2 2h4' } }
+    ];
+    const SHIELD_CHECK_ICON_PATHS = [
+        { tag: 'path', attrs: { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z' } },
+        { tag: 'path', attrs: { d: 'm9 12 2 2 4-4' } }
+    ];
+    const INBOX_ICON_PATHS = [
+        { tag: 'polyline', attrs: { points: '22 12 16 12 14 15 10 15 8 12 2 12' } },
+        { tag: 'path', attrs: { d: 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z' } }
+    ];
+    const INFO_ICON_PATHS = [
+        { tag: 'circle', attrs: { cx: '12', cy: '12', r: '10' } },
+        { tag: 'path', attrs: { d: 'M12 16v-4' } },
+        { tag: 'path', attrs: { d: 'M12 8h.01' } }
+    ];
+    const CHECK_CIRCLE_ICON_PATHS = [
+        { tag: 'path', attrs: { d: 'M22 11.08V12a10 10 0 1 1-5.93-9.14' } },
+        { tag: 'polyline', attrs: { points: '22 4 12 14.01 9 11.01' } }
+    ];
+    const ALERT_CIRCLE_ICON_PATHS = [
+        { tag: 'circle', attrs: { cx: '12', cy: '12', r: '10' } },
+        { tag: 'line', attrs: { x1: '12', x2: '12', y1: '8', y2: '12' } },
+        { tag: 'line', attrs: { x1: '12', x2: '12.01', y1: '16', y2: '16' } }
     ];
 
     function setButtonIcon(btn, paths, strokeColor = 'currentColor') {
@@ -316,9 +422,13 @@ document.addEventListener('DOMContentLoaded', () => {
         clearElement(trustedDevicesList);
 
         if (list.length === 0) {
-            const empty = document.createElement('p');
-            empty.className = 'hint';
-            empty.textContent = 'No remembered trusted devices yet.';
+            const empty = document.createElement('div');
+            empty.className = 'empty-state empty-state--compact';
+            empty.appendChild(createSvgIcon(SHIELD_CHECK_ICON_PATHS, 'var(--text-muted)', 18));
+            const msg = document.createElement('p');
+            msg.className = 'hint';
+            msg.textContent = 'No remembered trusted devices yet.';
+            empty.appendChild(msg);
             trustedDevicesList.appendChild(empty);
             return;
         }
@@ -368,7 +478,11 @@ document.addEventListener('DOMContentLoaded', () => {
             saveTrustedDevices(updated);
             renderTrustedDevices();
             sessionTrustStatus.textContent = `Trusted device (${trusted.fingerprint})`;
-            trustDeviceBtn.textContent = 'Trusted ✓';
+            clearElement(trustDeviceBtn);
+            trustDeviceBtn.appendChild(createSvgIcon(CHECK_ICON_PATHS, 'currentColor', 16));
+            const trustedLabel = document.createElement('span');
+            trustedLabel.textContent = 'Trusted';
+            trustDeviceBtn.appendChild(trustedLabel);
             trustDeviceBtn.disabled = true;
             trustDeviceBtn.classList.remove('hidden');
         } else {
@@ -442,6 +556,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function openPassphrasePrompt(mode) {
         passphraseModalMode = mode;
+        setInlineError(passphraseError, '');
         passphrasePromptLabel.textContent = mode === 'unlock'
             ? 'Enter passphrase to unlock saved encrypted history:'
             : 'Set a passphrase to encrypt locally saved history (min 4 chars):';
@@ -478,49 +593,80 @@ document.addEventListener('DOMContentLoaded', () => {
 
     confirmPassphraseBtn.addEventListener('click', async () => {
         const pass = historyPassphraseInput.value;
+        setInlineError(passphraseError, '');
         if (!pass || pass.length < 4) {
-            showNotification('Passphrase must be at least 4 characters');
+            const msg = 'Passphrase must be at least 4 characters';
+            setInlineError(passphraseError, msg);
+            showNotification(msg, 'error');
+            historyPassphraseInput.focus();
             return;
         }
-        if (passphraseModalMode === 'enable') {
-            historyPassphrase = pass;
-            persistHistoryEnabled = true;
-            persistHistoryToggle.checked = true;
-            historyPassphraseInput.value = '';
-            historyPassphraseBox.classList.add('hidden');
-            await savePersistedHistory();
-            showNotification('Encrypted local history persistence enabled');
-        } else if (passphraseModalMode === 'unlock') {
-            try {
-                const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-                if (!raw) {
-                    unlockHistoryBanner.classList.add('hidden');
-                    historyPassphraseBox.classList.add('hidden');
-                    return;
-                }
-                const unlocked = await sec.decryptHistoryWithPassphrase(raw, pass);
+        confirmPassphraseBtn.disabled = true;
+        confirmPassphraseBtn.setAttribute('aria-busy', 'true');
+        confirmPassphraseBtn.textContent = passphraseModalMode === 'unlock' ? 'Unlocking...' : 'Encrypting...';
+        try {
+            if (passphraseModalMode === 'enable') {
                 historyPassphrase = pass;
                 persistHistoryEnabled = true;
                 persistHistoryToggle.checked = true;
                 historyPassphraseInput.value = '';
                 historyPassphraseBox.classList.add('hidden');
-                unlockHistoryBanner.classList.add('hidden');
-                history = unlocked;
-                renderHistory();
-                showNotification(`Unlocked ${unlocked.length} encrypted history item(s)`);
-            } catch (_err) {
-                showNotification('Incorrect passphrase or corrupt encrypted history');
+                await savePersistedHistory();
+                showNotification('Encrypted local history persistence enabled', 'success');
+            } else if (passphraseModalMode === 'unlock') {
+                try {
+                    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+                    if (!raw) {
+                        unlockHistoryBanner.classList.add('hidden');
+                        historyPassphraseBox.classList.add('hidden');
+                        return;
+                    }
+                    const unlocked = await sec.decryptHistoryWithPassphrase(raw, pass);
+                    historyPassphrase = pass;
+                    persistHistoryEnabled = true;
+                    persistHistoryToggle.checked = true;
+                    historyPassphraseInput.value = '';
+                    historyPassphraseBox.classList.add('hidden');
+                    unlockHistoryBanner.classList.add('hidden');
+                    history = unlocked;
+                    renderHistory();
+                    showNotification(`Unlocked ${unlocked.length} encrypted history item(s)`, 'success');
+                } catch (_err) {
+                    const msg = 'Incorrect passphrase or corrupt encrypted history';
+                    setInlineError(passphraseError, msg);
+                    showNotification(msg, 'error');
+                    historyPassphraseInput.focus();
+                }
             }
+        } finally {
+            confirmPassphraseBtn.disabled = false;
+            confirmPassphraseBtn.removeAttribute('aria-busy');
+            confirmPassphraseBtn.textContent = 'Confirm';
         }
     });
 
     cancelPassphraseBtn.addEventListener('click', () => {
         historyPassphraseInput.value = '';
+        setInlineError(passphraseError, '');
         historyPassphraseBox.classList.add('hidden');
         if (passphraseModalMode === 'enable' && !persistHistoryEnabled) {
             persistHistoryToggle.checked = false;
         }
         passphraseModalMode = null;
+    });
+
+    historyPassphraseInput.addEventListener('input', () => {
+        setInlineError(passphraseError, '');
+    });
+
+    historyPassphraseInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            confirmPassphraseBtn.click();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            cancelPassphraseBtn.click();
+        }
     });
 
     function stripUrlSecret() {
@@ -739,6 +885,8 @@ document.addEventListener('DOMContentLoaded', () => {
         currentPairingUrl = `${getPairingBaseUrl()}#k=${pairingInfo.pairingCode}`;
 
         clearElement(qrcodeContainer);
+        qrcodeContainer.classList.remove('is-loading');
+        qrcodeContainer.setAttribute('aria-busy', 'false');
         pairingLink.href = currentPairingUrl;
         pairingLink.textContent = currentPairingUrl;
         pairingLink.hidden = false;
@@ -801,6 +949,12 @@ document.addEventListener('DOMContentLoaded', () => {
     function clearHostPairingUI() {
         myPeerIdEl.textContent = 'Generating...';
         clearElement(qrcodeContainer);
+        qrcodeContainer.classList.add('is-loading');
+        qrcodeContainer.setAttribute('aria-busy', 'true');
+        const loadingText = document.createElement('span');
+        loadingText.className = 'hint';
+        loadingText.textContent = 'Generating QR code...';
+        qrcodeContainer.appendChild(loadingText);
         pairingLink.href = '#';
         pairingLink.textContent = 'Open pairing link';
         pairingLink.hidden = true;
@@ -915,15 +1069,17 @@ document.addEventListener('DOMContentLoaded', () => {
         autoSendToggle.checked = false;
         updatePauseUI();
         updateSessionTrustUI();
+        renderHistory();
         lastHeartbeat = Date.now();
         targetPeerIdInput.value = '';
-        updateStatus('Connected & E2EE Verified', true);
+        updateStatus('Connected & E2EE Verified', true, 'connected');
         startHeartbeat();
         await sendLwtRegistration();
         showNotification('Verified and encrypted session active');
     }
 
     function updatePauseUI() {
+        pauseSyncBtn.setAttribute('aria-pressed', String(syncPaused));
         if (syncPaused) {
             pauseSyncBtn.textContent = 'Resume Sync';
             pauseSyncBtn.classList.add('btn-paused');
@@ -931,7 +1087,7 @@ document.addEventListener('DOMContentLoaded', () => {
             sendFileBtn.disabled = true;
             quickSendBtn.disabled = true;
             if (partnerConnected) {
-                updateStatus('Sync Paused (E2EE Active)', true);
+                updateStatus('Sync Paused (E2EE Active)', true, 'paused');
             }
         } else {
             pauseSyncBtn.textContent = 'Pause Sync';
@@ -940,7 +1096,7 @@ document.addEventListener('DOMContentLoaded', () => {
             sendFileBtn.disabled = false;
             quickSendBtn.disabled = false;
             if (partnerConnected) {
-                updateStatus('Connected & E2EE Verified', true);
+                updateStatus('Connected & E2EE Verified', true, 'connected');
             }
         }
         if (desktopApi && desktopApi.setPausedState) {
@@ -1343,10 +1499,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function initNetwork() {
+        initTheme();
+        if (desktopApi && downloadAppBtn) {
+            downloadAppBtn.classList.add('hidden');
+        }
         if (syncHintText) {
             syncHintText.textContent = desktopApi
-                ? '🔒 Desktop app supports background clipboard sync when Auto-send is enabled, global shortcuts, and system tray.'
-                : '🔒 Browsers restrict background clipboard access (especially on mobile). Tap "Send Clipboard" or paste above to send, and tap "Copy" on received items.';
+                ? 'Desktop app supports background clipboard sync when Auto-send is enabled, global shortcuts, and system tray.'
+                : 'Browsers restrict background clipboard access (especially on mobile). Tap "Send Clipboard" or paste above to send, and tap "Copy" on received items.';
         }
         registerServiceWorker();
         consumeInitialUrlParams();
@@ -1363,16 +1523,30 @@ document.addEventListener('DOMContentLoaded', () => {
             await initDesktopControls();
             await connectMqttClient(activeBrokerUrl);
         } catch (_err) {
-            updateStatus('Security initialization failed', false);
+            updateStatus('Security initialization failed', false, 'error');
         }
     }
 
+    brokerUrlInput.addEventListener('input', () => {
+        setInlineError(brokerError, '');
+    });
+
+    brokerUrlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            saveBrokerBtn.click();
+        }
+    });
+
     saveBrokerBtn.addEventListener('click', async () => {
+        setInlineError(brokerError, '');
         let validated;
         try {
             validated = sec.validateBrokerUrl(brokerUrlInput.value);
         } catch (err) {
-            showNotification(err.message);
+            setInlineError(brokerError, err.message);
+            showNotification(err.message, 'error');
+            brokerUrlInput.focus();
             return;
         }
         try {
@@ -1383,10 +1557,11 @@ document.addEventListener('DOMContentLoaded', () => {
             identityKeyPair
         });
         await connectMqttClient(validated);
-        showNotification('Broker updated and reconnecting');
+        showNotification('Broker updated and reconnecting', 'info');
     });
 
     resetBrokerBtn.addEventListener('click', async () => {
+        setInlineError(brokerError, '');
         try {
             localStorage.removeItem(BROKER_STORAGE_KEY);
         } catch (_err) {}
@@ -1395,31 +1570,62 @@ document.addEventListener('DOMContentLoaded', () => {
             identityKeyPair
         });
         await connectMqttClient(DEFAULT_BROKER_URL);
-        showNotification('Reset to default broker');
+        showNotification('Reset to default broker', 'info');
+    });
+
+    function setConnectingState(isConnecting) {
+        connectBtn.disabled = isConnecting;
+        if (isConnecting) {
+            connectBtn.setAttribute('aria-busy', 'true');
+            connectBtn.textContent = 'Connecting...';
+        } else {
+            connectBtn.removeAttribute('aria-busy');
+            connectBtn.textContent = 'Connect';
+        }
+    }
+
+    targetPeerIdInput.addEventListener('input', () => {
+        setInlineError(connectError, '');
+    });
+
+    targetPeerIdInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            connectBtn.click();
+        }
     });
 
     async function startGuestPairing(rawInput) {
+        setInlineError(connectError, '');
         let parsed;
         try {
             parsed = sec.parsePairingInput(rawInput);
         } catch (err) {
-            showNotification(err.message);
+            setInlineError(connectError, err.message);
+            showNotification(err.message, 'error');
+            targetPeerIdInput.focus();
             return;
         }
 
         const currentHostInfo = hostController.getPairingInfo();
         if (currentHostInfo && parsed.pairingCode === currentHostInfo.pairingCode) {
-            showNotification('Cannot connect to your own device');
+            const msg = 'Cannot connect to your own device';
+            setInlineError(connectError, msg);
+            showNotification(msg, 'error');
+            targetPeerIdInput.focus();
             return;
         }
 
         if (!isConnected) {
-            showNotification('Not connected to relay yet. Please wait...');
+            const msg = 'Not connected to relay yet. Please wait...';
+            setInlineError(connectError, msg);
+            showNotification(msg, 'warning');
             return;
         }
 
+        setConnectingState(true);
         try {
-            updateStatus('Starting E2EE handshake...', false);
+            updateStatus('Starting E2EE handshake...', false, 'connecting');
             stopExpiryTimer();
             if (currentHostInfo) {
                 unsubscribeTopic(currentHostInfo.pairingTopic);
@@ -1435,10 +1641,14 @@ document.addEventListener('DOMContentLoaded', () => {
             await subscribeTopic(guestController.getPairingTopic());
             const helloPacket = await guestController.startHandshake();
             await publishPacket(helloPacket);
-            updateStatus('Waiting for host verification...', true);
+            updateStatus('Waiting for host verification...', true, 'connected');
         } catch (_err) {
-            showNotification('Failed to initiate secure pairing');
+            const msg = 'Failed to initiate secure pairing';
+            setInlineError(connectError, msg);
+            showNotification(msg, 'error');
             await resetGuestToHost();
+        } finally {
+            setConnectingState(false);
         }
     }
 
@@ -1491,17 +1701,18 @@ document.addEventListener('DOMContentLoaded', () => {
     async function startScanner() {
         const hasNative = 'BarcodeDetector' in window;
         const hasFallback = typeof window.jsQR === 'function';
+        scannerPanel.classList.remove('hidden');
+        scanBtn.setAttribute('aria-expanded', 'true');
         if (!hasNative && !hasFallback) {
             scannerHint.textContent = 'QR scanning is unavailable here. Paste the #k= link or pairing code.';
-            scannerPanel.classList.remove('hidden');
             return;
         }
+        scannerHint.textContent = 'Starting camera...';
         try {
             cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
             scannerVideo.srcObject = cameraStream;
-            scannerPanel.classList.remove('hidden');
             scannerHint.textContent = hasNative
-                ? 'Point your camera at the other device’s QR code.'
+                ? 'Point your camera at the other device\'s QR code.'
                 : 'Point your camera at the QR code (using compatibility scanner), or choose Scan QR Image.';
             await scannerVideo.play();
             const nativeDetector = hasNative ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
@@ -1523,8 +1734,13 @@ document.addEventListener('DOMContentLoaded', () => {
             scanFrame = requestAnimationFrame(scan);
         } catch (_err) {
             scannerHint.textContent = 'Could not open camera. Use Scan QR Image or paste the #k= pairing link.';
-            scannerPanel.classList.remove('hidden');
         }
+    }
+
+    if (qrImageBtn && qrImageInput) {
+        qrImageBtn.addEventListener('click', () => {
+            qrImageInput.click();
+        });
     }
 
     if (qrImageInput) {
@@ -1562,6 +1778,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cameraStream = null;
         scannerVideo.srcObject = null;
         scannerPanel.classList.add('hidden');
+        scanBtn.setAttribute('aria-expanded', 'false');
     }
 
     scanBtn.addEventListener('click', startScanner);
@@ -1637,12 +1854,31 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    function updateStatus(message, connectedState) {
+    function inferStatusKind(message, connectedState, explicitKind) {
+        if (explicitKind) return explicitKind;
+        const lower = String(message || '').toLowerCase();
+        if (lower.includes('error') || lower.includes('failed') || lower.includes('lost') || (!connectedState && lower.includes('offline'))) {
+            return 'error';
+        }
+        if (lower.includes('paused') || lower.includes('disconnected')) {
+            return 'paused';
+        }
+        if (!connectedState || lower.includes('initializing') || lower.includes('connecting') || lower.includes('reconnecting') || lower.includes('starting') || lower.includes('checking')) {
+            return 'connecting';
+        }
+        return 'connected';
+    }
+
+    function updateStatus(message, connectedState, explicitKind = '') {
         statusText.textContent = message;
+        const kind = inferStatusKind(message, connectedState, explicitKind);
+        statusDot.className = 'status-dot';
         if (connectedState) {
             statusDot.classList.add('connected');
-        } else {
-            statusDot.classList.remove('connected');
+        }
+        statusDot.classList.add(`is-${kind}`);
+        if (statusIndicator) {
+            statusIndicator.className = `status-indicator is-${kind}`;
         }
     }
 
@@ -1684,34 +1920,141 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function showNotification(message) {
+    function inferNotificationLevel(message, level) {
+        if (level && level !== 'auto') return level;
+        const lower = String(message || '').toLowerCase();
+        if (
+            lower.includes('paused') ||
+            lower.includes('lost') ||
+            lower.includes('rejected') ||
+            lower.includes('revoked') ||
+            lower.includes('expired') ||
+            lower.includes('cancelled') ||
+            lower.includes('unfocused')
+        ) {
+            return 'warning';
+        }
+        if (
+            lower.includes('failed') ||
+            lower.includes('error') ||
+            lower.includes('denied') ||
+            lower.includes('timed out') ||
+            lower.includes('too large') ||
+            lower.includes('exceeds') ||
+            lower.includes('invalid') ||
+            lower.includes('incorrect') ||
+            lower.includes('cannot') ||
+            lower.includes('blocked') ||
+            lower.includes('tampering') ||
+            lower.includes('corrupt')
+        ) {
+            return 'error';
+        }
+        if (
+            lower.includes('sent!') ||
+            lower.includes('copied') ||
+            lower.includes('active') ||
+            lower.includes('installed') ||
+            lower.includes('remembered') ||
+            lower.includes('unlocked') ||
+            lower.includes('reconnected') ||
+            lower.includes('enabled') ||
+            lower.includes('downloaded!')
+        ) {
+            return 'success';
+        }
+        return 'info';
+    }
+
+    function showNotification(message, level = 'auto') {
+        const kind = inferNotificationLevel(message, level);
         const notification = document.createElement('div');
-        notification.className = 'notification';
-        notification.textContent = message;
-        document.body.appendChild(notification);
+        notification.className = `notification notification--${kind}`;
+        notification.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+
+        const iconPaths = kind === 'error'
+            ? ALERT_CIRCLE_ICON_PATHS
+            : kind === 'warning'
+                ? ALERT_CIRCLE_ICON_PATHS
+                : kind === 'success'
+                    ? CHECK_CIRCLE_ICON_PATHS
+                    : INFO_ICON_PATHS;
+        const icon = createSvgIcon(iconPaths, 'currentColor', 16);
+        icon.classList.add('notification-icon');
+
+        const textSpan = document.createElement('span');
+        textSpan.textContent = message;
+
+        notification.appendChild(icon);
+        notification.appendChild(textSpan);
+        const host = toastRegion || document.body;
+        if (toastRegion) {
+            while (toastRegion.children.length >= 3) {
+                toastRegion.firstElementChild.remove();
+            }
+        }
+        host.appendChild(notification);
 
         setTimeout(() => {
             notification.classList.add('fade-out');
-            setTimeout(() => notification.remove(), 300);
+            setTimeout(() => notification.remove(), 220);
         }, 3000);
     }
 
-    // Download App Modal
+    // Download App Modal (accessible focus management & Escape handling)
     const downloadAppBtn = document.getElementById('downloadAppBtn');
     const downloadModal = document.getElementById('downloadModal');
     const closeModal = document.getElementById('closeModal');
+    let modalReturnFocusEl = null;
 
-    downloadAppBtn.addEventListener('click', () => {
+    function getModalFocusableElements() {
+        return Array.from(
+            downloadModal.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])')
+        );
+    }
+
+    function openDownloadModal() {
+        modalReturnFocusEl = document.activeElement;
         downloadModal.classList.remove('hidden');
-    });
+        closeModal.focus();
+    }
 
-    closeModal.addEventListener('click', () => {
+    function closeDownloadModal() {
+        if (downloadModal.classList.contains('hidden')) return;
         downloadModal.classList.add('hidden');
-    });
+        if (modalReturnFocusEl && typeof modalReturnFocusEl.focus === 'function') {
+            modalReturnFocusEl.focus();
+        }
+        modalReturnFocusEl = null;
+    }
+
+    downloadAppBtn.addEventListener('click', openDownloadModal);
+    closeModal.addEventListener('click', closeDownloadModal);
 
     downloadModal.addEventListener('click', (e) => {
         if (e.target === downloadModal) {
-            downloadModal.classList.add('hidden');
+            closeDownloadModal();
+        }
+    });
+
+    downloadModal.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeDownloadModal();
+            return;
+        }
+        if (e.key === 'Tab') {
+            const focusables = getModalFocusableElements();
+            if (focusables.length === 0) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+            }
         }
     });
 
@@ -2396,10 +2739,38 @@ document.addEventListener('DOMContentLoaded', () => {
         const visible = getVisibleHistory();
         if (visible.length === 0) {
             const empty = document.createElement('div');
-            empty.className = 'hint history-empty';
-            empty.textContent = historySearchQuery
-                ? 'No history items match your search.'
-                : 'No clipboard history yet.';
+            empty.className = 'empty-state history-empty';
+            empty.appendChild(createSvgIcon(INBOX_ICON_PATHS, 'var(--text-muted)', 24));
+
+            const title = document.createElement('p');
+            title.className = 'empty-state-title';
+            title.textContent = historySearchQuery
+                ? 'No history items match your search'
+                : 'No clipboard history yet';
+
+            const desc = document.createElement('p');
+            desc.className = 'empty-state-desc';
+            desc.textContent = historySearchQuery
+                ? 'Try a different filter or clear the search input.'
+                : 'Click Send Clipboard, paste text above, or drop a file here to sync.';
+
+            empty.appendChild(title);
+            empty.appendChild(desc);
+
+            if (historySearchQuery) {
+                const resetSearchBtn = document.createElement('button');
+                resetSearchBtn.type = 'button';
+                resetSearchBtn.className = 'secondary-btn btn-compact';
+                resetSearchBtn.textContent = 'Clear Search';
+                resetSearchBtn.addEventListener('click', () => {
+                    historySearchInput.value = '';
+                    historySearchQuery = '';
+                    renderHistory();
+                    historySearchInput.focus();
+                });
+                empty.appendChild(resetSearchBtn);
+            }
+
             historyStack.appendChild(empty);
             return;
         }
@@ -2417,15 +2788,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 imgBox.className = 'history-image';
                 const img = document.createElement('img');
                 img.src = item.data;
-                img.alt = 'Clipboard image';
+                img.alt = 'Synced clipboard image';
                 imgBox.appendChild(img);
                 contentWrap.appendChild(imgBox);
             } else if (item.type === 'file') {
                 const fileBox = document.createElement('div');
                 fileBox.className = 'history-file';
+                fileBox.appendChild(createSvgIcon(FILE_ICON_PATHS, 'var(--accent-ink)', 16));
                 const fileSpan = document.createElement('span');
                 const sizePart = item.totalBytes ? ` (${formatBytes(item.totalBytes)})` : '';
-                fileSpan.textContent = `📁 ${item.fileName || item.data}${sizePart}`;
+                fileSpan.textContent = `${item.fileName || item.data}${sizePart}`;
                 fileBox.appendChild(fileSpan);
                 contentWrap.appendChild(fileBox);
             } else {
@@ -2445,6 +2817,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     expandBtn.type = 'button';
                     expandBtn.className = 'expand-btn';
                     expandBtn.textContent = 'Show more';
+                    expandBtn.setAttribute('aria-expanded', 'false');
                     expandBtn.addEventListener('click', () => {
                         const expanded = textDiv.classList.contains('expanded');
                         if (expanded) {
@@ -2452,11 +2825,13 @@ document.addEventListener('DOMContentLoaded', () => {
                             textDiv.classList.remove('expanded');
                             textDiv.classList.add('truncated');
                             expandBtn.textContent = 'Show more';
+                            expandBtn.setAttribute('aria-expanded', 'false');
                         } else {
                             textDiv.textContent = item.data;
                             textDiv.classList.remove('truncated');
                             textDiv.classList.add('expanded');
                             expandBtn.textContent = 'Show less';
+                            expandBtn.setAttribute('aria-expanded', 'true');
                         }
                     });
                     contentWrap.appendChild(expandBtn);
@@ -2468,7 +2843,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const dirSpan = document.createElement('span');
             dirSpan.className = item.direction === 'sent' ? 'dir-sent' : 'dir-received';
-            dirSpan.textContent = item.direction === 'sent' ? '↑ Sent' : '↓ Received';
+            dirSpan.textContent = item.direction === 'sent' ? 'Sent' : 'Received';
 
             const timeObj = item.timestamp instanceof Date ? item.timestamp : new Date(item.timestamp);
             const timeStr = timeObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -2476,8 +2851,11 @@ document.addEventListener('DOMContentLoaded', () => {
             typeBadge.className = 'type-badge';
             typeBadge.textContent = item.type.charAt(0).toUpperCase() + item.type.slice(1);
 
+            const timeLabel = document.createElement('span');
+            timeLabel.textContent = timeStr;
+
             timeRow.appendChild(dirSpan);
-            timeRow.appendChild(document.createTextNode(` • ${timeStr} `));
+            timeRow.appendChild(timeLabel);
             timeRow.appendChild(typeBadge);
             if (item.pinned) {
                 const pinBadge = document.createElement('span');
@@ -2494,7 +2872,9 @@ document.addEventListener('DOMContentLoaded', () => {
             pinBtn.type = 'button';
             pinBtn.className = 'icon-btn pin-item-btn';
             pinBtn.title = item.pinned ? 'Unpin item' : 'Pin item';
-            setButtonIcon(pinBtn, PIN_ICON_PATHS, item.pinned ? '#fbbf24' : 'currentColor');
+            pinBtn.setAttribute('aria-label', item.pinned ? 'Unpin item' : 'Pin item');
+            pinBtn.setAttribute('aria-pressed', String(Boolean(item.pinned)));
+            setButtonIcon(pinBtn, PIN_ICON_PATHS, item.pinned ? 'var(--warning)' : 'currentColor');
             pinBtn.addEventListener('click', () => togglePinItem(item.id));
             actionsWrap.appendChild(pinBtn);
 
@@ -2503,6 +2883,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 copyBtn.type = 'button';
                 copyBtn.className = 'icon-btn copy-item-btn';
                 copyBtn.title = 'Copy to clipboard';
+                copyBtn.setAttribute('aria-label', 'Copy item to clipboard');
                 setButtonIcon(copyBtn, COPY_ICON_PATHS);
                 copyBtn.addEventListener('click', () => {
                     writeToClipboard({
@@ -2520,6 +2901,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 dlBtn.type = 'button';
                 dlBtn.className = 'icon-btn download-item-btn';
                 dlBtn.title = 'Download image';
+                dlBtn.setAttribute('aria-label', 'Download image');
                 setButtonIcon(dlBtn, DOWNLOAD_ICON_PATHS);
                 dlBtn.addEventListener('click', () => downloadImage(item.data, item.mimeType));
                 actionsWrap.appendChild(dlBtn);
@@ -2528,6 +2910,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 dlFileBtn.type = 'button';
                 dlFileBtn.className = 'icon-btn download-item-btn';
                 dlFileBtn.title = 'Download file';
+                dlFileBtn.setAttribute('aria-label', `Download ${item.fileName || 'file'}`);
                 setButtonIcon(dlFileBtn, DOWNLOAD_ICON_PATHS);
                 dlFileBtn.addEventListener('click', () => downloadFileItem(item));
                 actionsWrap.appendChild(dlFileBtn);
@@ -2537,6 +2920,7 @@ document.addEventListener('DOMContentLoaded', () => {
             delBtn.type = 'button';
             delBtn.className = 'icon-btn delete-item-btn';
             delBtn.title = 'Delete item';
+            delBtn.setAttribute('aria-label', 'Delete history item');
             setButtonIcon(delBtn, TRASH_ICON_PATHS);
             delBtn.addEventListener('click', () => deleteHistoryItem(item.id));
             actionsWrap.appendChild(delBtn);

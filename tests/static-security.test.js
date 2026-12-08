@@ -128,3 +128,26 @@ test('Phase 4 Electron desktop features and custom wss broker CSP are wired', ()
     assert.ok(html.includes('id="brokerUrlInput"'));
     assert.ok(html.includes('id="persistHistoryToggle"'));
 });
+
+test('Phase 5 UI/UX supports light/dark themes, reduced motion, a11y landmarks/ARIA, and replaces emoji icons with SVGs', () => {
+    const html = read('index.html');
+    const css = read('styles.css');
+    const appJs = read('app.js');
+
+    assert.ok(html.includes('href="#mainContent"'), 'Skip link must target main content');
+    assert.ok(html.includes('id="themeToggleBtn"'), 'Theme toggle button must exist');
+    assert.ok(html.includes('id="toastRegion"') && html.includes('aria-live="polite"'), 'Toast ARIA live region must exist');
+    assert.ok(html.includes('id="statusIndicator"') && html.includes('role="status"'), 'Status indicator must expose role="status"');
+    assert.ok(html.includes('role="dialog"') && html.includes('aria-modal="true"'), 'Download modal must be an accessible dialog');
+    assert.ok(html.includes('id="connectError"') && html.includes('role="alert"'), 'Connect error region must expose role="alert"');
+    assert.equal(html.includes('background-blobs'), false, 'Decorative floating blobs must be removed');
+
+    const emojiRegex = /[\u{1F300}-\u{1FAFF}]/u;
+    assert.equal(emojiRegex.test(html), false, 'index.html must use SVGs instead of emoji icons');
+    assert.equal(emojiRegex.test(appJs), false, 'app.js must use SVGs instead of emoji icons');
+
+    assert.ok(css.includes('[data-theme="dark"]') && css.includes('[data-theme="light"]'), 'Dark and light theme tokens must exist');
+    assert.ok(css.includes(':focus-visible'), 'Visible keyboard focus styles must exist');
+    assert.ok(css.includes('prefers-reduced-motion: reduce'), 'Reduced motion media query must exist');
+    assert.ok(css.includes('.empty-state') && css.includes('.inline-error'), 'Empty and inline error state styles must exist');
+});
