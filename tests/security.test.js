@@ -331,7 +331,7 @@ test('strict schema validator blocks XSS types, SVG images, MIME mismatches, ove
         type: 'image',
         mimeType: 'image/png',
         payload: 'data:image/png;base64,' + 'A'.repeat(sec.MAX_IMAGE_DATA_URL_LENGTH + 4)
-    }), /exceeds maximum size/);
+    }), /Image is too large/);
     assert.throws(() => sec.validateInnerMessage(JSON.parse('{"v":1,"type":"text","payload":"ok","__proto__":{"polluted":true}}')), /Forbidden object key/);
 
     // Valid PNG passes
