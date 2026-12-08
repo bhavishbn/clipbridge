@@ -111,3 +111,20 @@ test('Phase 3 PWA manifest, real PNG icons, service worker, and jsQR fallback ar
     assert.ok(deployYml.includes('jsQR.js'));
     assert.ok(deployYml.includes('icon-maskable-512.png'));
 });
+
+test('Phase 4 Electron desktop features and custom wss broker CSP are wired', () => {
+    const mainJs = read('electron/main.js');
+    assert.ok(mainJs.includes('new Tray('));
+    assert.ok(mainJs.includes('globalShortcut.register'));
+    assert.ok(mainJs.includes('setLoginItemSettings'));
+
+    const preloadJs = read('electron/preload.js');
+    assert.ok(preloadJs.includes('onDesktopAction'));
+    assert.ok(preloadJs.includes('setAutoLaunch'));
+
+    const html = read('index.html');
+    assert.ok(html.includes('connect-src \'self\' wss: ws://localhost:* ws://127.0.0.1:*'));
+    assert.ok(html.includes('id="filePickerInput"'));
+    assert.ok(html.includes('id="brokerUrlInput"'));
+    assert.ok(html.includes('id="persistHistoryToggle"'));
+});

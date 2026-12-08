@@ -27,13 +27,32 @@ document.addEventListener('DOMContentLoaded', () => {
     const sendSharedBtn = document.getElementById('sendSharedBtn');
     const discardSharedBtn = document.getElementById('discardSharedBtn');
 
+    const unlockHistoryBanner = document.getElementById('unlockHistoryBanner');
+    const openUnlockHistoryBtn = document.getElementById('openUnlockHistoryBtn');
+    const wipeSavedHistoryBtn = document.getElementById('wipeSavedHistoryBtn');
+    const historyPassphraseBox = document.getElementById('historyPassphraseBox');
+    const passphrasePromptLabel = document.getElementById('passphrasePromptLabel');
+    const historyPassphraseInput = document.getElementById('historyPassphraseInput');
+    const confirmPassphraseBtn = document.getElementById('confirmPassphraseBtn');
+    const cancelPassphraseBtn = document.getElementById('cancelPassphraseBtn');
+
     const pairingContainer = document.getElementById('pairingContainer');
     const verificationPanel = document.getElementById('verificationPanel');
+    const verifyTrustedBadge = document.getElementById('verifyTrustedBadge');
     const verifyPeerLabel = document.getElementById('verifyPeerLabel');
     const sasCodeEl = document.getElementById('sasCode');
     const verifyWaitStatus = document.getElementById('verifyWaitStatus');
     const confirmSasBtn = document.getElementById('confirmSasBtn');
     const rejectSasBtn = document.getElementById('rejectSasBtn');
+
+    const trustedCountEl = document.getElementById('trustedCount');
+    const trustedDevicesList = document.getElementById('trustedDevicesList');
+    const brokerUrlInput = document.getElementById('brokerUrlInput');
+    const saveBrokerBtn = document.getElementById('saveBrokerBtn');
+    const resetBrokerBtn = document.getElementById('resetBrokerBtn');
+    const desktopSettingsCard = document.getElementById('desktopSettingsCard');
+    const autoLaunchToggle = document.getElementById('autoLaunchToggle');
+    const desktopShortcutsInfo = document.getElementById('desktopShortcutsInfo');
 
     const connectionPanel = document.getElementById('connectionPanel');
     const clipboardPanel = document.getElementById('clipboardPanel');
@@ -41,24 +60,38 @@ document.addEventListener('DOMContentLoaded', () => {
     const statusDot = document.getElementById('statusDot');
     const statusText = document.getElementById('statusText');
 
+    const sessionTrustStatus = document.getElementById('sessionTrustStatus');
+    const trustDeviceBtn = document.getElementById('trustDeviceBtn');
     const historyStack = document.getElementById('historyStack');
     const pauseSyncBtn = document.getElementById('pauseSyncBtn');
     const autoSendToggle = document.getElementById('autoSendToggle');
+    const persistHistoryToggle = document.getElementById('persistHistoryToggle');
     const syncBtn = document.getElementById('syncBtn');
     const copyLatestBtn = document.getElementById('copyLatestBtn');
+    const sendFileBtn = document.getElementById('sendFileBtn');
+    const filePickerInput = document.getElementById('filePickerInput');
     const disconnectBtn = document.getElementById('disconnectBtn');
     const quickSendInput = document.getElementById('quickSendInput');
     const quickSendBtn = document.getElementById('quickSendBtn');
+    const historySearchInput = document.getElementById('historySearchInput');
+    const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+    const transferProgressBox = document.getElementById('transferProgressBox');
+    const transferLabel = document.getElementById('transferLabel');
+    const transferProgressBar = document.getElementById('transferProgressBar');
+    const cancelTransferBtn = document.getElementById('cancelTransferBtn');
     const syncHintText = document.getElementById('syncHintText');
 
     // Constants
-    const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    const DEFAULT_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
     const HOSTED_WEB_URL = 'https://bhavishbn.github.io/clipbridge/';
+    const BROKER_STORAGE_KEY = 'clipbridge_broker_url_v1';
+    const TRUSTED_STORAGE_KEY = 'clipbridge_trusted_devices_v1';
+    const HISTORY_STORAGE_KEY = 'clipbridge_encrypted_history_v1';
     const PUBLISH_TIMEOUT_MS = 10000;
     const HEARTBEAT_INTERVAL_MS = 20000;
     const HEARTBEAT_TIMEOUT_MS = 90000;
     const SVG_NS = 'http://www.w3.org/2000/svg';
-    const MAX_HISTORY = 7;
+    const MAX_UNPINNED_HISTORY = 50;
 
     // State
     const desktopApi = window.clipbridgeDesktop && window.clipbridgeDesktop.isDesktop
@@ -66,6 +99,8 @@ document.addEventListener('DOMContentLoaded', () => {
         : null;
     const myClientId = 'cb_' + sec.generateRandomId(8);
 
+    let activeBrokerUrl = getConfiguredBrokerUrl();
+    let identityKeyPair = null;
     let client = null;
     let isConnected = false;
     let activeRole = 'host'; // 'host' | 'guest'
@@ -77,8 +112,15 @@ document.addEventListener('DOMContentLoaded', () => {
     let myLwtRecord = null;
     let partnerLwtVerifier = null;
     let partnerLwtDropped = false;
+    let currentPeerIdentity = null;
+    let currentPeerLabel = 'Partner';
 
     let history = [];
+    let historySearchQuery = '';
+    let persistHistoryEnabled = false;
+    let historyPassphrase = null;
+    let passphraseModalMode = null; // 'enable' | 'unlock'
+
     let partnerConnected = false;
     let syncPaused = false;
     let autoSendEnabled = false;
@@ -97,6 +139,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let scannerCanvas = null;
     let pendingSharedItem = null;
 
+    let activeOutboundTransfer = null;
+    const inboundTransfers = new Map();
+
     function getDeviceLabel() {
         if (desktopApi) {
             return 'Desktop App';
@@ -112,6 +157,18 @@ document.addEventListener('DOMContentLoaded', () => {
             return `${window.location.origin}${window.location.pathname}`;
         }
         return HOSTED_WEB_URL;
+    }
+
+    function getConfiguredBrokerUrl() {
+        try {
+            const saved = localStorage.getItem(BROKER_STORAGE_KEY);
+            if (saved) {
+                return sec.validateBrokerUrl(saved);
+            }
+        } catch (_err) {
+            // Fall back to default
+        }
+        return DEFAULT_BROKER_URL;
     }
 
     function clearElement(el) {
@@ -148,6 +205,16 @@ document.addEventListener('DOMContentLoaded', () => {
         { tag: 'polyline', attrs: { points: '7 10 12 15 17 10' } },
         { tag: 'line', attrs: { x1: '12', y1: '15', x2: '12', y2: '3' } }
     ];
+    const PIN_ICON_PATHS = [
+        { tag: 'line', attrs: { x1: '12', y1: '17', x2: '12', y2: '22' } },
+        { tag: 'path', attrs: { d: 'M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z' } }
+    ];
+    const TRASH_ICON_PATHS = [
+        { tag: 'polyline', attrs: { points: '3 6 5 6 21 6' } },
+        { tag: 'path', attrs: { d: 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' } },
+        { tag: 'path', attrs: { d: 'M10 11v6' } },
+        { tag: 'path', attrs: { d: 'M14 11v6' } }
+    ];
 
     function setButtonIcon(btn, paths, strokeColor = 'currentColor') {
         clearElement(btn);
@@ -160,6 +227,301 @@ document.addEventListener('DOMContentLoaded', () => {
             setButtonIcon(btn, COPY_ICON_PATHS, 'currentColor');
         }, 1200);
     }
+
+    function formatBytes(bytes) {
+        if (!Number.isFinite(bytes)) return '';
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    // Persistent ECDSA Device Identity (non-extractable CryptoKey in IndexedDB)
+    async function loadOrCreateIdentityKeyPair() {
+        if (typeof indexedDB === 'undefined') {
+            return sec.generateIdentityKeyPair();
+        }
+        try {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('clipbridge_identity_v1', 1);
+                req.onupgradeneeded = () => {
+                    if (!req.result.objectStoreNames.contains('keys')) {
+                        req.result.createObjectStore('keys');
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+
+            const existing = await new Promise((resolve, reject) => {
+                const tx = db.transaction('keys', 'readonly');
+                const getReq = tx.objectStore('keys').get('deviceIdentity');
+                getReq.onsuccess = () => resolve(getReq.result || null);
+                getReq.onerror = () => reject(getReq.error);
+            });
+
+            if (existing && existing.privateKey && existing.publicSpki && existing.fingerprint) {
+                db.close();
+                return existing;
+            }
+
+            const fresh = await sec.generateIdentityKeyPair();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction('keys', 'readwrite');
+                tx.objectStore('keys').put(fresh, 'deviceIdentity');
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+            db.close();
+            return fresh;
+        } catch (_err) {
+            return sec.generateIdentityKeyPair();
+        }
+    }
+
+    // Trusted Devices Store
+    function loadTrustedDevices() {
+        try {
+            const raw = localStorage.getItem(TRUSTED_STORAGE_KEY);
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed)) return [];
+            return parsed.filter((d) => (
+                d &&
+                typeof d === 'object' &&
+                typeof d.fingerprint === 'string' &&
+                typeof d.publicSpki === 'string' &&
+                typeof d.label === 'string'
+            ));
+        } catch (_err) {
+            return [];
+        }
+    }
+
+    function saveTrustedDevices(list) {
+        try {
+            localStorage.setItem(TRUSTED_STORAGE_KEY, JSON.stringify(list));
+        } catch (_err) {
+            // Storage unavailable
+        }
+    }
+
+    function findTrustedDevice(fingerprint) {
+        if (!fingerprint) return null;
+        return loadTrustedDevices().find((d) => d.fingerprint === fingerprint) || null;
+    }
+
+    function renderTrustedDevices() {
+        const list = loadTrustedDevices();
+        trustedCountEl.textContent = String(list.length);
+        clearElement(trustedDevicesList);
+
+        if (list.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'hint';
+            empty.textContent = 'No remembered trusted devices yet.';
+            trustedDevicesList.appendChild(empty);
+            return;
+        }
+
+        list.forEach((dev) => {
+            const row = document.createElement('div');
+            row.className = 'trusted-device-row';
+
+            const info = document.createElement('div');
+            const title = document.createElement('strong');
+            title.textContent = dev.label;
+            const meta = document.createElement('div');
+            meta.className = 'hint';
+            meta.textContent = `${dev.fingerprint} • Trusted ${new Date(dev.trustedAt).toLocaleDateString()}`;
+            info.appendChild(title);
+            info.appendChild(meta);
+
+            const revokeBtn = document.createElement('button');
+            revokeBtn.type = 'button';
+            revokeBtn.className = 'danger-btn';
+            revokeBtn.textContent = 'Revoke';
+            revokeBtn.addEventListener('click', () => revokeTrustedDevice(dev.fingerprint));
+
+            row.appendChild(info);
+            row.appendChild(revokeBtn);
+            trustedDevicesList.appendChild(row);
+        });
+    }
+
+    function updateSessionTrustUI() {
+        if (!isSessionPaired()) {
+            sessionTrustStatus.textContent = '';
+            trustDeviceBtn.classList.add('hidden');
+            return;
+        }
+        if (!currentPeerIdentity) {
+            sessionTrustStatus.textContent = 'Verified by 6-digit SAS';
+            trustDeviceBtn.classList.add('hidden');
+            return;
+        }
+        const trusted = findTrustedDevice(currentPeerIdentity.fingerprint);
+        if (trusted) {
+            trusted.lastSeenAt = new Date().toISOString();
+            const updated = loadTrustedDevices().map((d) =>
+                d.fingerprint === trusted.fingerprint ? { ...d, lastSeenAt: trusted.lastSeenAt, label: currentPeerLabel } : d
+            );
+            saveTrustedDevices(updated);
+            renderTrustedDevices();
+            sessionTrustStatus.textContent = `Trusted device (${trusted.fingerprint})`;
+            trustDeviceBtn.textContent = 'Trusted ✓';
+            trustDeviceBtn.disabled = true;
+            trustDeviceBtn.classList.remove('hidden');
+        } else {
+            sessionTrustStatus.textContent = `Device fingerprint: ${currentPeerIdentity.fingerprint}`;
+            trustDeviceBtn.textContent = 'Trust This Device';
+            trustDeviceBtn.disabled = false;
+            trustDeviceBtn.classList.remove('hidden');
+        }
+    }
+
+    async function revokeTrustedDevice(fingerprint) {
+        const filtered = loadTrustedDevices().filter((d) => d.fingerprint !== fingerprint);
+        saveTrustedDevices(filtered);
+        renderTrustedDevices();
+        updateSessionTrustUI();
+
+        if (isSessionPaired() && currentPeerIdentity && currentPeerIdentity.fingerprint === fingerprint) {
+            const ctrl = getActiveController();
+            try {
+                if (ctrl) {
+                    const res = await ctrl.disconnect();
+                    if (res && res.disconnectPacket && isConnected) {
+                        try { await publishPacket(res.disconnectPacket); } catch (_e) {}
+                    }
+                }
+            } catch (_e) {}
+            await resetToWaiting('revoked');
+            showNotification('Trusted device revoked and disconnected');
+        } else {
+            showNotification('Trusted device revoked');
+        }
+    }
+
+    trustDeviceBtn.addEventListener('click', () => {
+        if (!currentPeerIdentity) return;
+        const list = loadTrustedDevices().filter((d) => d.fingerprint !== currentPeerIdentity.fingerprint);
+        list.push({
+            fingerprint: currentPeerIdentity.fingerprint,
+            publicSpki: currentPeerIdentity.publicSpki,
+            label: currentPeerLabel,
+            trustedAt: new Date().toISOString(),
+            lastSeenAt: new Date().toISOString()
+        });
+        saveTrustedDevices(list);
+        renderTrustedDevices();
+        updateSessionTrustUI();
+        showNotification(`Remembered ${currentPeerLabel} as trusted`);
+    });
+
+    // Encrypted Local History Persistence (off by default)
+    async function savePersistedHistory() {
+        if (!persistHistoryEnabled || !historyPassphrase) return;
+        try {
+            const encrypted = await sec.encryptHistoryWithPassphrase(history, historyPassphrase);
+            localStorage.setItem(HISTORY_STORAGE_KEY, encrypted);
+        } catch (_err) {
+            showNotification('Failed to encrypt saved history');
+        }
+    }
+
+    function wipeSavedHistoryStorage() {
+        try {
+            localStorage.removeItem(HISTORY_STORAGE_KEY);
+        } catch (_err) {}
+        persistHistoryEnabled = false;
+        historyPassphrase = null;
+        persistHistoryToggle.checked = false;
+        unlockHistoryBanner.classList.add('hidden');
+        historyPassphraseBox.classList.add('hidden');
+    }
+
+    function openPassphrasePrompt(mode) {
+        passphraseModalMode = mode;
+        passphrasePromptLabel.textContent = mode === 'unlock'
+            ? 'Enter passphrase to unlock saved encrypted history:'
+            : 'Set a passphrase to encrypt locally saved history (min 4 chars):';
+        historyPassphraseInput.value = '';
+        historyPassphraseBox.classList.remove('hidden');
+        historyPassphraseInput.focus();
+    }
+
+    function checkSavedEncryptedHistoryOnBoot() {
+        try {
+            if (localStorage.getItem(HISTORY_STORAGE_KEY)) {
+                unlockHistoryBanner.classList.remove('hidden');
+            }
+        } catch (_err) {}
+    }
+
+    openUnlockHistoryBtn.addEventListener('click', () => {
+        openPassphrasePrompt('unlock');
+    });
+
+    wipeSavedHistoryBtn.addEventListener('click', () => {
+        wipeSavedHistoryStorage();
+        showNotification('Saved encrypted history wiped');
+    });
+
+    persistHistoryToggle.addEventListener('change', () => {
+        if (!persistHistoryToggle.checked) {
+            wipeSavedHistoryStorage();
+            showNotification('Local history persistence disabled and wiped');
+            return;
+        }
+        openPassphrasePrompt('enable');
+    });
+
+    confirmPassphraseBtn.addEventListener('click', async () => {
+        const pass = historyPassphraseInput.value;
+        if (!pass || pass.length < 4) {
+            showNotification('Passphrase must be at least 4 characters');
+            return;
+        }
+        if (passphraseModalMode === 'enable') {
+            historyPassphrase = pass;
+            persistHistoryEnabled = true;
+            persistHistoryToggle.checked = true;
+            historyPassphraseInput.value = '';
+            historyPassphraseBox.classList.add('hidden');
+            await savePersistedHistory();
+            showNotification('Encrypted local history persistence enabled');
+        } else if (passphraseModalMode === 'unlock') {
+            try {
+                const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+                if (!raw) {
+                    unlockHistoryBanner.classList.add('hidden');
+                    historyPassphraseBox.classList.add('hidden');
+                    return;
+                }
+                const unlocked = await sec.decryptHistoryWithPassphrase(raw, pass);
+                historyPassphrase = pass;
+                persistHistoryEnabled = true;
+                persistHistoryToggle.checked = true;
+                historyPassphraseInput.value = '';
+                historyPassphraseBox.classList.add('hidden');
+                unlockHistoryBanner.classList.add('hidden');
+                history = unlocked;
+                renderHistory();
+                showNotification(`Unlocked ${unlocked.length} encrypted history item(s)`);
+            } catch (_err) {
+                showNotification('Incorrect passphrase or corrupt encrypted history');
+            }
+        }
+    });
+
+    cancelPassphraseBtn.addEventListener('click', () => {
+        historyPassphraseInput.value = '';
+        historyPassphraseBox.classList.add('hidden');
+        if (passphraseModalMode === 'enable' && !persistHistoryEnabled) {
+            persistHistoryToggle.checked = false;
+        }
+        passphraseModalMode = null;
+    });
 
     function stripUrlSecret() {
         if (window.location.hash || window.location.search) {
@@ -208,7 +570,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             await navigator.serviceWorker.register('./sw.js', { scope: './' });
         } catch (_err) {
-            // Non-fatal if SW blocked by browser settings
+            // Non-fatal
         }
     }
 
@@ -248,9 +610,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 sharedBanner.classList.remove('hidden');
             }
-        } catch (_err) {
-            // Ignore share consumption failure
-        }
+        } catch (_err) {}
     }
 
     sendSharedBtn.addEventListener('click', async () => {
@@ -456,15 +816,29 @@ document.addEventListener('DOMContentLoaded', () => {
         partnerLwtDropped = false;
     }
 
+    function clearActiveFileTransfers() {
+        if (activeOutboundTransfer) {
+            activeOutboundTransfer.cancelled = true;
+            activeOutboundTransfer = null;
+        }
+        inboundTransfers.clear();
+        transferProgressBox.classList.add('hidden');
+        transferProgressBar.value = 0;
+    }
+
     async function rotateHostPairing(reason) {
         activeRole = 'host';
         guestController = null;
         partnerConnected = false;
+        currentPeerIdentity = null;
+        currentPeerLabel = 'Partner';
         stopHeartbeat();
         stopClipboardCheck();
         clearPartnerLwt();
+        clearActiveFileTransfers();
         hideVerificationPanel();
         clearHostPairingUI();
+        updateSessionTrustUI();
 
         const rotated = await hostController.rotatePairing(reason);
         if (rotated.oldPairingTopic) unsubscribeTopic(rotated.oldPairingTopic);
@@ -479,9 +853,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function showVerificationPanel(sasCode, peerLabel) {
+        currentPeerLabel = peerLabel || 'Partner';
         pairingContainer.classList.add('hidden');
         verificationPanel.classList.remove('hidden');
-        verifyPeerLabel.textContent = peerLabel || 'Partner';
+        verifyTrustedBadge.classList.add('hidden');
+        verifyPeerLabel.textContent = currentPeerLabel;
         sasCodeEl.textContent = sasCode;
         verifyWaitStatus.textContent = '';
         confirmSasBtn.disabled = false;
@@ -491,6 +867,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function hideVerificationPanel() {
         verificationPanel.classList.add('hidden');
         pairingContainer.classList.remove('hidden');
+        verifyTrustedBadge.classList.add('hidden');
         sasCodeEl.textContent = '------';
         verifyWaitStatus.textContent = '';
         confirmSasBtn.disabled = false;
@@ -509,9 +886,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 lwtKeyB64: myLwtRecord.lwtKeyB64
             });
             await publishPacket(lwtPkt);
-        } catch (_err) {
-            // Non-fatal if reconnect is in progress
-        }
+        } catch (_err) {}
     }
 
     async function sendSessionHeartbeat() {
@@ -521,9 +896,9 @@ document.addEventListener('DOMContentLoaded', () => {
         await publishPacket(pkt);
     }
 
-    async function enterPairedSession(oldPairingTopic) {
-        if (oldPairingTopic) {
-            unsubscribeTopic(oldPairingTopic);
+    async function enterPairedSession(result) {
+        if (result.oldPairingTopic) {
+            unsubscribeTopic(result.oldPairingTopic);
         }
         stopExpiryTimer();
         clearHostPairingUI();
@@ -531,12 +906,15 @@ document.addEventListener('DOMContentLoaded', () => {
         connectionPanel.classList.add('hidden');
         clipboardPanel.classList.remove('hidden');
 
+        currentPeerIdentity = result.peerIdentity || null;
+        currentPeerLabel = result.peerLabel || currentPeerLabel;
         partnerConnected = true;
         partnerLwtDropped = false;
         syncPaused = false;
         autoSendEnabled = false;
         autoSendToggle.checked = false;
         updatePauseUI();
+        updateSessionTrustUI();
         lastHeartbeat = Date.now();
         targetPeerIdInput.value = '';
         updateStatus('Connected & E2EE Verified', true);
@@ -550,6 +928,8 @@ document.addEventListener('DOMContentLoaded', () => {
             pauseSyncBtn.textContent = 'Resume Sync';
             pauseSyncBtn.classList.add('btn-paused');
             syncBtn.disabled = true;
+            sendFileBtn.disabled = true;
+            quickSendBtn.disabled = true;
             if (partnerConnected) {
                 updateStatus('Sync Paused (E2EE Active)', true);
             }
@@ -557,9 +937,14 @@ document.addEventListener('DOMContentLoaded', () => {
             pauseSyncBtn.textContent = 'Pause Sync';
             pauseSyncBtn.classList.remove('btn-paused');
             syncBtn.disabled = false;
+            sendFileBtn.disabled = false;
+            quickSendBtn.disabled = false;
             if (partnerConnected) {
                 updateStatus('Connected & E2EE Verified', true);
             }
+        }
+        if (desktopApi && desktopApi.setPausedState) {
+            desktopApi.setPausedState(syncPaused);
         }
     }
 
@@ -577,6 +962,88 @@ document.addEventListener('DOMContentLoaded', () => {
                 startClipboardCheck();
             }
             showNotification('Partner reconnected');
+        }
+    }
+
+    async function handleIncomingFileMessage(msg) {
+        if (msg.type === 'file_start') {
+            if (inboundTransfers.size >= 2) {
+                showNotification('Too many concurrent file transfers');
+                return;
+            }
+            inboundTransfers.set(msg.transferId, {
+                fileName: msg.fileName,
+                mimeType: msg.mimeType,
+                totalBytes: msg.totalBytes,
+                totalChunks: msg.totalChunks,
+                sha256Hex: msg.sha256Hex,
+                chunks: new Array(msg.totalChunks),
+                receivedCount: 0,
+                receivedBytes: 0
+            });
+            transferProgressBox.classList.remove('hidden');
+            transferLabel.textContent = `Receiving ${msg.fileName} (0%)...`;
+            transferProgressBar.value = 0;
+            return;
+        }
+
+        if (msg.type === 'file_cancel') {
+            if (inboundTransfers.delete(msg.transferId)) {
+                if (inboundTransfers.size === 0 && !activeOutboundTransfer) {
+                    transferProgressBox.classList.add('hidden');
+                }
+                showNotification('Partner cancelled file transfer');
+            }
+            return;
+        }
+
+        if (msg.type === 'file_chunk') {
+            const transfer = inboundTransfers.get(msg.transferId);
+            if (!transfer) return;
+            if (msg.chunkIndex >= transfer.totalChunks || transfer.chunks[msg.chunkIndex]) {
+                return;
+            }
+            const chunkBytes = sec.base64ToBytes(msg.dataB64);
+            if (transfer.receivedBytes + chunkBytes.length > transfer.totalBytes) {
+                inboundTransfers.delete(msg.transferId);
+                transferProgressBox.classList.add('hidden');
+                showNotification('File transfer aborted: size mismatch');
+                return;
+            }
+            transfer.chunks[msg.chunkIndex] = chunkBytes;
+            transfer.receivedCount += 1;
+            transfer.receivedBytes += chunkBytes.length;
+
+            const pct = Math.round((transfer.receivedCount / transfer.totalChunks) * 100);
+            transferLabel.textContent = `Receiving ${transfer.fileName} (${pct}%)...`;
+            transferProgressBar.value = pct;
+
+            if (transfer.receivedCount === transfer.totalChunks) {
+                inboundTransfers.delete(msg.transferId);
+                if (!activeOutboundTransfer && inboundTransfers.size === 0) {
+                    transferProgressBox.classList.add('hidden');
+                }
+                try {
+                    const combined = await sec.assembleAndVerifyFile({
+                        expectedBytes: transfer.totalBytes,
+                        expectedSha256Hex: transfer.sha256Hex,
+                        chunks: transfer.chunks
+                    });
+                    const blob = new Blob([combined], { type: transfer.mimeType });
+                    const objectUrl = URL.createObjectURL(blob);
+                    addToHistory({
+                        type: 'file',
+                        data: transfer.fileName,
+                        fileName: transfer.fileName,
+                        mimeType: transfer.mimeType,
+                        totalBytes: transfer.totalBytes,
+                        objectUrl
+                    }, 'received');
+                    showNotification(`Received file: ${transfer.fileName}`);
+                } catch (err) {
+                    showNotification(err.message || 'File verification failed');
+                }
+            }
         }
     }
 
@@ -610,7 +1077,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 break;
             }
             case 'paired': {
-                await enterPairedSession(result.oldPairingTopic);
+                await enterPairedSession(result);
                 break;
             }
             case 'third_device_rejected': {
@@ -672,6 +1139,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     restorePartnerConnectedState();
                     return;
                 }
+                if (msg.type === 'file_start' || msg.type === 'file_chunk' || msg.type === 'file_cancel') {
+                    restorePartnerConnectedState();
+                    await handleIncomingFileMessage(msg);
+                    return;
+                }
                 if (msg.type === 'text' || msg.type === 'image' || msg.type === 'file') {
                     restorePartnerConnectedState();
                     const content = {
@@ -679,7 +1151,6 @@ document.addEventListener('DOMContentLoaded', () => {
                         data: msg.payload,
                         mimeType: msg.mimeType || null
                     };
-                    // Update echo guards before writing to local clipboard
                     lastClipboardContent = content.data;
                     if (content.type === 'image') {
                         lastImageVisualKey = await computeImageVisualKey(content.data);
@@ -704,6 +1175,7 @@ document.addEventListener('DOMContentLoaded', () => {
             unsubscribeTopic(guestController.getSessionTopic());
         }
         clearPartnerLwt();
+        clearActiveFileTransfers();
         await rotateHostPairing('guest_reset');
     }
 
@@ -711,16 +1183,17 @@ document.addEventListener('DOMContentLoaded', () => {
         stopHeartbeat();
         stopClipboardCheck();
         clearPartnerLwt();
+        clearActiveFileTransfers();
         partnerConnected = false;
+        currentPeerIdentity = null;
         syncPaused = false;
         autoSendEnabled = false;
         autoSendToggle.checked = false;
         updatePauseUI();
+        updateSessionTrustUI();
 
         connectionPanel.classList.remove('hidden');
         clipboardPanel.classList.add('hidden');
-        history = [];
-        renderHistory();
         stripUrlSecret();
 
         if (guestController) {
@@ -730,24 +1203,19 @@ document.addEventListener('DOMContentLoaded', () => {
         await rotateHostPairing(reason);
     }
 
-    async function initNetwork() {
-        if (syncHintText) {
-            syncHintText.textContent = desktopApi
-                ? '🔒 Desktop app supports background clipboard sync when Auto-send is enabled, or click Send Clipboard anytime.'
-                : '🔒 Browsers restrict background clipboard access (especially on mobile). Tap "Send Clipboard" or paste above to send, and tap "Copy" on received items.';
+    async function connectMqttClient(brokerUrl) {
+        if (client) {
+            try { client.end(true); } catch (_e) {}
+            client = null;
         }
-        registerServiceWorker();
-        consumeInitialUrlParams();
-        updateStatus('Connecting to Encrypted Relay...', false);
+        isConnected = false;
+        activeSubscriptions.clear();
+        activeBrokerUrl = brokerUrl;
+        brokerUrlInput.value = activeBrokerUrl;
+        updateStatus(`Connecting to ${new URL(activeBrokerUrl).hostname}...`, false);
 
-        try {
-            myLwtRecord = await sec.createLwtRecord();
-        } catch (_err) {
-            updateStatus('Security initialization failed', false);
-            return;
-        }
-
-        client = mqtt.connect(BROKER_URL, {
+        myLwtRecord = await sec.createLwtRecord();
+        client = mqtt.connect(activeBrokerUrl, {
             clientId: myClientId,
             clean: true,
             timerVariant: 'native',
@@ -816,7 +1284,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const result = await ctrl.handleMessage(topic, raw);
                 await handleControlAndSessionEvent(result);
             } catch (_err) {
-                // Intentionally ignore invalid/spoofed/replayed frames without logging payload contents
+                // Intentionally ignore invalid/spoofed/replayed frames
             }
         });
 
@@ -836,6 +1304,99 @@ document.addEventListener('DOMContentLoaded', () => {
             updateStatus('Reconnecting...', false);
         });
     }
+
+    async function initDesktopControls() {
+        if (!desktopApi) return;
+        desktopSettingsCard.classList.remove('hidden');
+        try {
+            const settings = await desktopApi.getDesktopSettings();
+            autoLaunchToggle.checked = Boolean(settings.openAtLogin);
+            autoLaunchToggle.disabled = !settings.autoLaunchSupported;
+            desktopShortcutsInfo.textContent =
+                `Shortcuts: ${settings.sendShortcut} (Send Clipboard), ${settings.showShortcut} (Show Window). Closing minimizes to tray.`;
+        } catch (_err) {}
+
+        autoLaunchToggle.addEventListener('change', async () => {
+            try {
+                const updated = await desktopApi.setAutoLaunch(autoLaunchToggle.checked);
+                autoLaunchToggle.checked = Boolean(updated.openAtLogin);
+                showNotification(updated.openAtLogin ? 'Launch at startup enabled' : 'Launch at startup disabled');
+            } catch (_err) {
+                showNotification('Could not update startup setting');
+            }
+        });
+
+        if (desktopApi.onDesktopAction) {
+            desktopApi.onDesktopAction(async (action) => {
+                if (action === 'send-clipboard') {
+                    syncBtn.click();
+                } else if (action === 'toggle-pause') {
+                    pauseSyncBtn.click();
+                } else if (action === 'settings-updated') {
+                    try {
+                        const s = await desktopApi.getDesktopSettings();
+                        autoLaunchToggle.checked = Boolean(s.openAtLogin);
+                    } catch (_e) {}
+                }
+            });
+        }
+    }
+
+    async function initNetwork() {
+        if (syncHintText) {
+            syncHintText.textContent = desktopApi
+                ? '🔒 Desktop app supports background clipboard sync when Auto-send is enabled, global shortcuts, and system tray.'
+                : '🔒 Browsers restrict background clipboard access (especially on mobile). Tap "Send Clipboard" or paste above to send, and tap "Copy" on received items.';
+        }
+        registerServiceWorker();
+        consumeInitialUrlParams();
+        renderTrustedDevices();
+        checkSavedEncryptedHistoryOnBoot();
+        brokerUrlInput.value = activeBrokerUrl;
+
+        try {
+            identityKeyPair = await loadOrCreateIdentityKeyPair();
+            hostController = sec.createHostController({
+                deviceLabel: getDeviceLabel(),
+                identityKeyPair
+            });
+            await initDesktopControls();
+            await connectMqttClient(activeBrokerUrl);
+        } catch (_err) {
+            updateStatus('Security initialization failed', false);
+        }
+    }
+
+    saveBrokerBtn.addEventListener('click', async () => {
+        let validated;
+        try {
+            validated = sec.validateBrokerUrl(brokerUrlInput.value);
+        } catch (err) {
+            showNotification(err.message);
+            return;
+        }
+        try {
+            localStorage.setItem(BROKER_STORAGE_KEY, validated);
+        } catch (_err) {}
+        hostController = sec.createHostController({
+            deviceLabel: getDeviceLabel(),
+            identityKeyPair
+        });
+        await connectMqttClient(validated);
+        showNotification('Broker updated and reconnecting');
+    });
+
+    resetBrokerBtn.addEventListener('click', async () => {
+        try {
+            localStorage.removeItem(BROKER_STORAGE_KEY);
+        } catch (_err) {}
+        hostController = sec.createHostController({
+            deviceLabel: getDeviceLabel(),
+            identityKeyPair
+        });
+        await connectMqttClient(DEFAULT_BROKER_URL);
+        showNotification('Reset to default broker');
+    });
 
     async function startGuestPairing(rawInput) {
         let parsed;
@@ -867,7 +1428,8 @@ document.addEventListener('DOMContentLoaded', () => {
             activeRole = 'guest';
             guestController = await sec.createGuestController({
                 pairingInput: parsed.pairingCode,
-                deviceLabel: getDeviceLabel()
+                deviceLabel: getDeviceLabel(),
+                identityKeyPair
             });
 
             await subscribeTopic(guestController.getPairingTopic());
@@ -888,9 +1450,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (codes.length && codes[0].rawValue) {
                     return codes[0].rawValue;
                 }
-            } catch (_err) {
-                // Fall back to jsQR below
-            }
+            } catch (_err) {}
         }
         if (typeof window.jsQR === 'function' && width > 0 && height > 0) {
             if (!scannerCanvas) {
@@ -1049,7 +1609,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 await publishPacket(res.confirmPacket);
             }
             if (res.event === 'paired') {
-                await enterPairedSession(res.oldPairingTopic);
+                await enterPairedSession(res);
             } else {
                 verifyWaitStatus.textContent = 'Waiting for partner to confirm the code matches...';
             }
@@ -1100,7 +1660,6 @@ document.addEventListener('DOMContentLoaded', () => {
         showNotification('Disconnected');
     });
 
-    // Heartbeat mechanism (timer-only; longer background-safe timeouts)
     function startHeartbeat() {
         stopHeartbeat();
         heartbeatInterval = setInterval(async () => {
@@ -1114,9 +1673,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             try {
                 await sendSessionHeartbeat();
-            } catch (_err) {
-                // Reconnect handler will recover
-            }
+            } catch (_err) {}
         }, HEARTBEAT_INTERVAL_MS);
     }
 
@@ -1139,7 +1696,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 3000);
     }
 
-    // Download App Modal Logic
+    // Download App Modal
     const downloadAppBtn = document.getElementById('downloadAppBtn');
     const downloadModal = document.getElementById('downloadModal');
     const closeModal = document.getElementById('closeModal');
@@ -1158,7 +1715,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // PWA Installation Logic
+    // PWA Install
     let deferredPrompt;
     const installAppBtn = document.getElementById('installAppBtn');
 
@@ -1187,7 +1744,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showNotification('App installed successfully!');
     });
 
-    // Pause sync & opt-in auto-send controls
+    // Pause & Opt-in Auto-Send
     pauseSyncBtn.addEventListener('click', () => {
         syncPaused = !syncPaused;
         updatePauseUI();
@@ -1213,7 +1770,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Electron preload clipboard watcher (works both focused and backgrounded)
+    // Electron preload clipboard watcher
     if (desktopApi && desktopApi.onClipboardChanged) {
         desktopApi.onClipboardChanged(async (payload) => {
             if (!autoSendEnabled || syncPaused || !isConnected || !partnerConnected || !isSessionPaired()) {
@@ -1253,6 +1810,147 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
+
+    // File Transfer (Picker & Drag-Drop, Chunked, Encrypted)
+    async function sendFile(file) {
+        if (!file) return;
+        if (syncPaused) {
+            showNotification('Sync is paused. Resume sync to send files.');
+            return;
+        }
+        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+            showNotification('Not connected to verified partner');
+            return;
+        }
+        if (activeOutboundTransfer) {
+            showNotification('A file transfer is already in progress');
+            return;
+        }
+        if (file.size === 0) {
+            showNotification('Cannot send an empty file');
+            return;
+        }
+        if (file.size > sec.MAX_FILE_SIZE_BYTES) {
+            showNotification(`File exceeds ${Math.floor(sec.MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit`);
+            return;
+        }
+
+        const fileName = sec.sanitizeFileName(file.name);
+        const mimeType = sec.sanitizeMimeType(file.type);
+        const transferId = sec.generateRandomId(16);
+        const rawBytes = new Uint8Array(await file.arrayBuffer());
+        const totalBytes = rawBytes.length;
+        const totalChunks = Math.ceil(totalBytes / sec.FILE_CHUNK_RAW_BYTES);
+        const sha256Hex = await sec.sha256Hex(rawBytes);
+
+        activeOutboundTransfer = { transferId, cancelled: false };
+        transferProgressBox.classList.remove('hidden');
+        transferLabel.textContent = `Sending ${fileName} (0%)...`;
+        transferProgressBar.value = 0;
+
+        const ctrl = getActiveController();
+        try {
+            const startPkt = await ctrl.sendSessionMessage({
+                v: sec.PROTOCOL_VERSION,
+                type: 'file_start',
+                transferId,
+                fileName,
+                mimeType,
+                totalBytes,
+                totalChunks,
+                sha256Hex
+            });
+            await publishPacket(startPkt);
+
+            for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+                if (!activeOutboundTransfer || activeOutboundTransfer.cancelled || syncPaused || !isSessionPaired()) {
+                    try {
+                        const cancelPkt = await ctrl.sendSessionMessage({
+                            v: sec.PROTOCOL_VERSION,
+                            type: 'file_cancel',
+                            transferId,
+                            reason: 'cancelled'
+                        });
+                        await publishPacket(cancelPkt);
+                    } catch (_e) {}
+                    showNotification('File transfer cancelled');
+                    return;
+                }
+                const start = chunkIndex * sec.FILE_CHUNK_RAW_BYTES;
+                const end = Math.min(start + sec.FILE_CHUNK_RAW_BYTES, totalBytes);
+                const dataB64 = sec.bytesToBase64(rawBytes.subarray(start, end));
+                const chunkPkt = await ctrl.sendSessionMessage({
+                    v: sec.PROTOCOL_VERSION,
+                    type: 'file_chunk',
+                    transferId,
+                    chunkIndex,
+                    dataB64
+                });
+                await publishPacket(chunkPkt);
+                const pct = Math.round(((chunkIndex + 1) / totalChunks) * 100);
+                transferLabel.textContent = `Sending ${fileName} (${pct}%)...`;
+                transferProgressBar.value = pct;
+            }
+
+            const blob = new Blob([rawBytes], { type: mimeType });
+            const objectUrl = URL.createObjectURL(blob);
+            addToHistory({
+                type: 'file',
+                data: fileName,
+                fileName,
+                mimeType,
+                totalBytes,
+                objectUrl
+            }, 'sent');
+            showNotification(`Sent encrypted file: ${fileName}`);
+        } catch (err) {
+            showNotification(err.message || 'File transfer failed');
+        } finally {
+            activeOutboundTransfer = null;
+            if (inboundTransfers.size === 0) {
+                transferProgressBox.classList.add('hidden');
+                transferProgressBar.value = 0;
+            }
+        }
+    }
+
+    sendFileBtn.addEventListener('click', () => {
+        filePickerInput.click();
+    });
+
+    filePickerInput.addEventListener('change', async (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        filePickerInput.value = '';
+        if (file) {
+            await sendFile(file);
+        }
+    });
+
+    cancelTransferBtn.addEventListener('click', () => {
+        if (activeOutboundTransfer) {
+            activeOutboundTransfer.cancelled = true;
+        }
+    });
+
+    clipboardPanel.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        clipboardPanel.classList.add('drop-active');
+    });
+
+    clipboardPanel.addEventListener('dragleave', (e) => {
+        if (!clipboardPanel.contains(e.relatedTarget)) {
+            clipboardPanel.classList.remove('drop-active');
+        }
+    });
+
+    clipboardPanel.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        clipboardPanel.classList.remove('drop-active');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) {
+            await sendFile(file);
+        }
+    });
 
     // Clipboard Logic
     async function readClipboardContent() {
@@ -1296,7 +1994,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (fileType) {
                 return {
                     type: 'file',
-                    data: 'File copying not supported in web browsers due to security restrictions'
+                    data: 'Use Send File or drag-and-drop to transfer files'
                 };
             }
         }
@@ -1393,7 +2091,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function startClipboardCheck() {
         stopClipboardCheck();
-        // Desktop app uses Electron main-process polling (via preload) so avoid running a duplicate poller
         if (desktopApi || !autoSendEnabled || syncPaused) return;
         clipboardCheckInterval = setInterval(async () => {
             if (autoSendEnabled && !syncPaused && isConnected && partnerConnected && isSessionPaired()) {
@@ -1442,9 +2139,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (document.visibilityState === 'visible' && isConnected && isSessionPaired()) {
             try {
                 await sendSessionHeartbeat();
-            } catch (_err) {
-                // Reconnect handler will recover
-            }
+            } catch (_err) {}
             if (!desktopApi && autoSendEnabled && !syncPaused) {
                 await sendCurrentClipboardIfNew();
             }
@@ -1554,7 +2249,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             if (content.type === 'file') {
-                showNotification('File copying not supported in web browsers');
+                showNotification('Use the Download button on the file in history');
             }
         } catch (err) {
             if (err && err.name === 'NotAllowedError') {
@@ -1593,39 +2288,125 @@ document.addEventListener('DOMContentLoaded', () => {
         showNotification('Image downloaded!');
     }
 
+    function downloadFileItem(item) {
+        if (!item.objectUrl) {
+            showNotification('File blob is only available in the session where it was transferred');
+            return;
+        }
+        const link = document.createElement('a');
+        link.href = item.objectUrl;
+        link.download = item.fileName || 'download.bin';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    // History Management (Search, Pin, Delete, Clear, Encrypted Persistence)
     function addToHistory(content, direction) {
-        if (history.length > 0 && history[0].data === content.data && history[0].type === content.type) {
+        if (
+            content.type !== 'file' &&
+            history.length > 0 &&
+            history[0].data === content.data &&
+            history[0].type === content.type
+        ) {
             return;
         }
         const item = {
+            id: sec.generateRandomId(8),
             type: content.type,
             data: content.data,
             mimeType: content.mimeType || null,
+            fileName: content.fileName || null,
+            totalBytes: content.totalBytes || null,
+            objectUrl: content.objectUrl || null,
             direction,
-            timestamp: new Date()
+            timestamp: new Date(),
+            pinned: false
         };
         history.unshift(item);
-        if (history.length > MAX_HISTORY) {
-            history.pop();
+
+        // Trim oldest unpinned items beyond MAX_UNPINNED_HISTORY
+        let unpinnedSeen = 0;
+        for (let i = 0; i < history.length; i++) {
+            if (!history[i].pinned) {
+                unpinnedSeen += 1;
+                if (unpinnedSeen > MAX_UNPINNED_HISTORY) {
+                    const [removed] = history.splice(i, 1);
+                    if (removed.objectUrl) URL.revokeObjectURL(removed.objectUrl);
+                    i -= 1;
+                }
+            }
         }
         renderHistory();
+        savePersistedHistory();
+    }
+
+    function togglePinItem(id) {
+        const target = history.find((item) => item.id === id);
+        if (!target) return;
+        target.pinned = !target.pinned;
+        renderHistory();
+        savePersistedHistory();
+    }
+
+    function deleteHistoryItem(id) {
+        const idx = history.findIndex((item) => item.id === id);
+        if (idx === -1) return;
+        const [removed] = history.splice(idx, 1);
+        if (removed.objectUrl) URL.revokeObjectURL(removed.objectUrl);
+        renderHistory();
+        savePersistedHistory();
+    }
+
+    clearHistoryBtn.addEventListener('click', () => {
+        const kept = [];
+        history.forEach((item) => {
+            if (item.pinned) {
+                kept.push(item);
+            } else if (item.objectUrl) {
+                URL.revokeObjectURL(item.objectUrl);
+            }
+        });
+        history = kept;
+        renderHistory();
+        savePersistedHistory();
+        showNotification('Cleared unpinned history');
+    });
+
+    historySearchInput.addEventListener('input', () => {
+        historySearchQuery = historySearchInput.value.trim().toLowerCase();
+        renderHistory();
+    });
+
+    function getVisibleHistory() {
+        const pinned = history.filter((item) => item.pinned);
+        const unpinned = history.filter((item) => !item.pinned);
+        const ordered = pinned.concat(unpinned);
+        if (!historySearchQuery) return ordered;
+        return ordered.filter((item) => {
+            const hay = `${item.type} ${item.data || ''} ${item.fileName || ''} ${item.mimeType || ''}`.toLowerCase();
+            return hay.includes(historySearchQuery);
+        });
     }
 
     function renderHistory() {
         clearElement(historyStack);
         copyLatestBtn.disabled = history.length === 0;
 
-        if (history.length === 0) {
+        const visible = getVisibleHistory();
+        if (visible.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'hint history-empty';
-            empty.textContent = 'No clipboard history yet.';
+            empty.textContent = historySearchQuery
+                ? 'No history items match your search.'
+                : 'No clipboard history yet.';
             historyStack.appendChild(empty);
             return;
         }
 
-        history.forEach((item) => {
+        visible.forEach((item) => {
             const el = document.createElement('div');
-            el.className = 'history-item';
+            el.className = `history-item${item.pinned ? ' pinned' : ''}`;
 
             const contentWrap = document.createElement('div');
             contentWrap.className = 'history-content';
@@ -1643,7 +2424,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const fileBox = document.createElement('div');
                 fileBox.className = 'history-file';
                 const fileSpan = document.createElement('span');
-                fileSpan.textContent = `📁 ${item.data}`;
+                const sizePart = item.totalBytes ? ` (${formatBytes(item.totalBytes)})` : '';
+                fileSpan.textContent = `📁 ${item.fileName || item.data}${sizePart}`;
                 fileBox.appendChild(fileSpan);
                 contentWrap.appendChild(fileBox);
             } else {
@@ -1688,7 +2470,8 @@ document.addEventListener('DOMContentLoaded', () => {
             dirSpan.className = item.direction === 'sent' ? 'dir-sent' : 'dir-received';
             dirSpan.textContent = item.direction === 'sent' ? '↑ Sent' : '↓ Received';
 
-            const timeStr = item.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const timeObj = item.timestamp instanceof Date ? item.timestamp : new Date(item.timestamp);
+            const timeStr = timeObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
             const typeBadge = document.createElement('span');
             typeBadge.className = 'type-badge';
             typeBadge.textContent = item.type.charAt(0).toUpperCase() + item.type.slice(1);
@@ -1696,25 +2479,41 @@ document.addEventListener('DOMContentLoaded', () => {
             timeRow.appendChild(dirSpan);
             timeRow.appendChild(document.createTextNode(` • ${timeStr} `));
             timeRow.appendChild(typeBadge);
+            if (item.pinned) {
+                const pinBadge = document.createElement('span');
+                pinBadge.className = 'pin-badge';
+                pinBadge.textContent = 'Pinned';
+                timeRow.appendChild(pinBadge);
+            }
             contentWrap.appendChild(timeRow);
 
             const actionsWrap = document.createElement('div');
             actionsWrap.className = 'history-actions';
 
-            const copyBtn = document.createElement('button');
-            copyBtn.type = 'button';
-            copyBtn.className = 'icon-btn copy-item-btn';
-            copyBtn.title = 'Copy to clipboard';
-            setButtonIcon(copyBtn, COPY_ICON_PATHS);
-            copyBtn.addEventListener('click', () => {
-                writeToClipboard({
-                    type: item.type,
-                    data: item.data,
-                    mimeType: item.mimeType
+            const pinBtn = document.createElement('button');
+            pinBtn.type = 'button';
+            pinBtn.className = 'icon-btn pin-item-btn';
+            pinBtn.title = item.pinned ? 'Unpin item' : 'Pin item';
+            setButtonIcon(pinBtn, PIN_ICON_PATHS, item.pinned ? '#fbbf24' : 'currentColor');
+            pinBtn.addEventListener('click', () => togglePinItem(item.id));
+            actionsWrap.appendChild(pinBtn);
+
+            if (item.type !== 'file') {
+                const copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'icon-btn copy-item-btn';
+                copyBtn.title = 'Copy to clipboard';
+                setButtonIcon(copyBtn, COPY_ICON_PATHS);
+                copyBtn.addEventListener('click', () => {
+                    writeToClipboard({
+                        type: item.type,
+                        data: item.data,
+                        mimeType: item.mimeType
+                    });
+                    flashCopyFeedback(copyBtn);
                 });
-                flashCopyFeedback(copyBtn);
-            });
-            actionsWrap.appendChild(copyBtn);
+                actionsWrap.appendChild(copyBtn);
+            }
 
             if (item.type === 'image') {
                 const dlBtn = document.createElement('button');
@@ -1722,11 +2521,25 @@ document.addEventListener('DOMContentLoaded', () => {
                 dlBtn.className = 'icon-btn download-item-btn';
                 dlBtn.title = 'Download image';
                 setButtonIcon(dlBtn, DOWNLOAD_ICON_PATHS);
-                dlBtn.addEventListener('click', () => {
-                    downloadImage(item.data, item.mimeType);
-                });
+                dlBtn.addEventListener('click', () => downloadImage(item.data, item.mimeType));
                 actionsWrap.appendChild(dlBtn);
+            } else if (item.type === 'file' && item.objectUrl) {
+                const dlFileBtn = document.createElement('button');
+                dlFileBtn.type = 'button';
+                dlFileBtn.className = 'icon-btn download-item-btn';
+                dlFileBtn.title = 'Download file';
+                setButtonIcon(dlFileBtn, DOWNLOAD_ICON_PATHS);
+                dlFileBtn.addEventListener('click', () => downloadFileItem(item));
+                actionsWrap.appendChild(dlFileBtn);
             }
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'icon-btn delete-item-btn';
+            delBtn.title = 'Delete item';
+            setButtonIcon(delBtn, TRASH_ICON_PATHS);
+            delBtn.addEventListener('click', () => deleteHistoryItem(item.id));
+            actionsWrap.appendChild(delBtn);
 
             el.appendChild(contentWrap);
             el.appendChild(actionsWrap);

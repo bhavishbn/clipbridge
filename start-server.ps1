@@ -22,7 +22,7 @@ $publicFiles = @{
     "/vendor/jsQR.js"              = @{ File = "vendor\jsQR.js";              Mime = "application/javascript; charset=utf-8" }
 }
 
-$cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+$cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 # Get the local IPv4 address
 $ipAddress = (Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias Wi-Fi -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress -First 1)

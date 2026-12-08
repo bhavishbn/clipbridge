@@ -394,3 +394,91 @@ test('encrypted MQTT Last Will verifies offline signal, hides plaintext, blocks 
     verifier.resetAfterPartnerReconnect();
     assert.equal(await verifier.verifyOfflineEnvelope(lwt.willEnvelopeJson), true);
 });
+
+test('chunked file transfer schemas sanitize filenames, enforce 10MB cap, and verify SHA-256 reassembly', async () => {
+    const start = sec.validateInnerMessage({
+        v: sec.PROTOCOL_VERSION,
+        type: 'file_start',
+        transferId: sec.generateRandomId(16),
+        fileName: '../../etc/passwd',
+        mimeType: 'text/plain',
+        totalBytes: 1024,
+        totalChunks: 1,
+        sha256Hex: 'a'.repeat(64)
+    });
+    assert.equal(start.fileName, 'passwd');
+
+    assert.throws(() => sec.validateInnerMessage({
+        v: sec.PROTOCOL_VERSION,
+        type: 'file_start',
+        transferId: sec.generateRandomId(16),
+        fileName: 'huge.bin',
+        mimeType: 'application/octet-stream',
+        totalBytes: sec.MAX_FILE_SIZE_BYTES + 1,
+        totalChunks: sec.MAX_FILE_CHUNKS + 1,
+        sha256Hex: 'a'.repeat(64)
+    }), /exceeds maximum size/);
+
+    const raw = new Uint8Array(200000);
+    for (let i = 0; i < raw.length; i++) raw[i] = i & 255;
+    const hash = await sec.sha256Hex(raw);
+    const c1 = raw.subarray(0, sec.FILE_CHUNK_RAW_BYTES);
+    const c2 = raw.subarray(sec.FILE_CHUNK_RAW_BYTES);
+    const assembled = await sec.assembleAndVerifyFile({
+        expectedBytes: raw.length,
+        expectedSha256Hex: hash,
+        chunks: [c1, c2]
+    });
+    assert.deepEqual(assembled, raw);
+
+    await assert.rejects(() => sec.assembleAndVerifyFile({
+        expectedBytes: raw.length,
+        expectedSha256Hex: '0'.repeat(64),
+        chunks: [c1, c2]
+    }), /SHA-256/);
+});
+
+test('ECDSA device identity proofs verify inside handshake and reject tampered signatures', async () => {
+    const idHost = await sec.generateIdentityKeyPair();
+    const idGuest = await sec.generateIdentityKeyPair();
+    const host = sec.createHostController({ deviceLabel: 'Host', identityKeyPair: idHost });
+    const init = await host.rotatePairing('init');
+    const guest = await sec.createGuestController({ pairingInput: init.pairingCode, deviceLabel: 'Guest', identityKeyPair: idGuest });
+
+    const hello = await guest.startHandshake();
+    const chal = await host.handleMessage(hello.topic, hello.envelopeJson);
+    const rev = await guest.handleMessage(chal.challengePacket.topic, chal.challengePacket.envelopeJson);
+    await host.handleMessage(rev.revealPacket.topic, rev.revealPacket.envelopeJson);
+
+    const gConf = await guest.confirmSasMatch();
+    const hConf = await host.confirmSasMatch();
+    const hFinal = await host.handleMessage(gConf.confirmPacket.topic, gConf.confirmPacket.envelopeJson);
+    const gFinal = await guest.handleMessage(hConf.confirmPacket.topic, hConf.confirmPacket.envelopeJson);
+
+    assert.equal(hFinal.peerIdentity.fingerprint, idGuest.fingerprint);
+    assert.equal(gFinal.peerIdentity.fingerprint, idHost.fingerprint);
+    assert.equal(await sec.verifyIdentityProof(idHost.publicSpki, 'a'.repeat(64), 'AAAA'.repeat(16)), false);
+});
+
+test('encrypted history persistence encrypts with PBKDF2 + AES-GCM and rejects wrong passphrases', async () => {
+    const items = [
+        { type: 'text', data: 'secret-note', direction: 'sent', pinned: true, timestamp: new Date() },
+        { type: 'image', data: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', direction: 'received', pinned: false, timestamp: new Date() }
+    ];
+    const cipher = await sec.encryptHistoryWithPassphrase(items, 'correct-horse');
+    assert.equal(cipher.includes('secret-note'), false);
+
+    const decrypted = await sec.decryptHistoryWithPassphrase(cipher, 'correct-horse');
+    assert.equal(decrypted.length, 2);
+    assert.equal(decrypted[0].data, 'secret-note');
+    assert.equal(decrypted[0].pinned, true);
+
+    await assert.rejects(() => sec.decryptHistoryWithPassphrase(cipher, 'wrong-pass'));
+});
+
+test('broker URL validator allows wss:// and localhost ws:// while blocking remote ws:// and http://', () => {
+    assert.equal(sec.validateBrokerUrl('wss://broker.emqx.io:8084/mqtt'), 'wss://broker.emqx.io:8084/mqtt');
+    assert.equal(sec.validateBrokerUrl('ws://localhost:8084/mqtt'), 'ws://localhost:8084/mqtt');
+    assert.throws(() => sec.validateBrokerUrl('ws://broker.emqx.io:8083/mqtt'), /Insecure ws:\/\//);
+    assert.throws(() => sec.validateBrokerUrl('https://evil.example/'), /must use wss:\/\//);
+});

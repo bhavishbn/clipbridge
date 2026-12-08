@@ -41,7 +41,7 @@ const CSP_HEADER = [
     "style-src 'self' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: blob:",
-    "connect-src 'self' wss://broker.emqx.io:8084",
+    "connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

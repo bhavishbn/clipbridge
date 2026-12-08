@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>Clipbridge - Encrypted P2P Clipboard</title>
     <meta name="description" content="Seamlessly sync your clipboard between devices using end-to-end encrypted messaging.">
     <meta name="theme-color" content="#8b5cf6">
@@ -36,6 +36,23 @@
             <div class="shared-banner-actions">
                 <button id="sendSharedBtn" class="primary-btn" type="button">Send Shared Item</button>
                 <button id="discardSharedBtn" class="secondary-btn" type="button">Discard</button>
+            </div>
+        </div>
+
+        <div id="unlockHistoryBanner" class="shared-banner hidden">
+            <p>Encrypted history found in local storage. Enter your passphrase to unlock or wipe it.</p>
+            <div class="shared-banner-actions">
+                <button id="openUnlockHistoryBtn" class="primary-btn" type="button">Unlock History</button>
+                <button id="wipeSavedHistoryBtn" class="danger-btn" type="button">Wipe Saved History</button>
+            </div>
+        </div>
+
+        <div id="historyPassphraseBox" class="passphrase-box hidden">
+            <label id="passphrasePromptLabel" class="hint" for="historyPassphraseInput">Enter passphrase to encrypt saved history (min 4 chars):</label>
+            <div class="broker-input-row">
+                <input type="password" id="historyPassphraseInput" placeholder="History encryption passphrase" autocomplete="new-password">
+                <button id="confirmPassphraseBtn" class="primary-btn" type="button">Confirm</button>
+                <button id="cancelPassphraseBtn" class="secondary-btn" type="button">Cancel</button>
             </div>
         </div>
 
@@ -89,6 +106,7 @@
 
             <div id="verificationPanel" class="verification-panel hidden">
                 <h3>Verify Security Code</h3>
+                <p id="verifyTrustedBadge" class="trusted-badge hidden"></p>
                 <p class="hint">Confirm with <strong id="verifyPeerLabel">Partner</strong> that both devices show the exact same 6-digit code:</p>
                 <div class="sas-box">
                     <code id="sasCode">------</code>
@@ -103,26 +121,52 @@
 
         <section class="clipboard-panel hidden" id="clipboardPanel">
             <div class="panel-header">
-                <h2>Clipboard History</h2>
+                <div>
+                    <h2>Clipboard History</h2>
+                    <p id="sessionTrustStatus" class="hint"></p>
+                </div>
                 <div class="controls">
+                    <button id="trustDeviceBtn" class="secondary-btn hidden" type="button">Trust This Device</button>
                     <button id="downloadAppBtn" class="secondary-btn" type="button">💻 Download Desktop App</button>
                     <button id="installAppBtn" class="secondary-btn hidden" type="button">📱 Install App</button>
                     <button id="pauseSyncBtn" class="secondary-btn" type="button">Pause Sync</button>
                     <button id="syncBtn" class="primary-btn" type="button">📋 Send Clipboard</button>
                     <button id="copyLatestBtn" class="secondary-btn" type="button" disabled>Copy Latest</button>
+                    <button id="sendFileBtn" class="secondary-btn" type="button">📁 Send File</button>
+                    <input type="file" id="filePickerInput" class="hidden">
                     <button id="disconnectBtn" class="danger-btn" type="button">Disconnect</button>
                 </div>
             </div>
+
+            <div id="transferProgressBox" class="transfer-box hidden">
+                <div class="transfer-header">
+                    <span id="transferLabel">Transferring file...</span>
+                    <button id="cancelTransferBtn" class="secondary-btn" type="button">Cancel</button>
+                </div>
+                <progress id="transferProgressBar" max="100" value="0"></progress>
+            </div>
+
             <div class="quick-send-row">
-                <textarea id="quickSendInput" rows="2" placeholder="Paste or type text/link here to send in one tap (ideal on mobile)..."></textarea>
+                <textarea id="quickSendInput" rows="2" placeholder="Paste or type text/link here to send in one tap (or drop a file up to 10 MB anywhere here)..."></textarea>
                 <button id="quickSendBtn" class="secondary-btn" type="button">Send Text</button>
             </div>
+
             <div class="sync-controls-bar">
                 <label class="toggle-label" for="autoSendToggle">
                     <input type="checkbox" id="autoSendToggle">
                     <span>Auto-send clipboard (opt-in — keep off when copying passwords)</span>
                 </label>
+                <label class="toggle-label" for="persistHistoryToggle">
+                    <input type="checkbox" id="persistHistoryToggle">
+                    <span>Persist encrypted history locally (off by default; protected with passphrase)</span>
+                </label>
             </div>
+
+            <div class="history-toolbar">
+                <input type="search" id="historySearchInput" placeholder="Search history..." autocomplete="off">
+                <button id="clearHistoryBtn" class="secondary-btn" type="button">Clear Unpinned</button>
+            </div>
+
             <div class="sync-hint">
                 <p id="syncHintText">🔒 Browsers restrict background clipboard access (especially on mobile). Tap "Send Clipboard" or paste above to send, and tap "Copy" on received items.</p>
             </div>
@@ -130,6 +174,48 @@
                 <!-- Items will be injected here via safe DOM methods -->
             </div>
         </section>
+
+        <details class="settings-card" id="trustedDevicesCard">
+            <summary>Trusted Devices (<span id="trustedCount">0</span>)</summary>
+            <div class="settings-card-body">
+                <p class="hint">Devices you trust are verified cryptographically by ECDSA P-256 identity. Revoking immediately disconnects an active trusted peer.</p>
+                <div id="trustedDevicesList" class="trusted-devices-list"></div>
+            </div>
+        </details>
+
+        <details class="settings-card" id="brokerSettingsCard">
+            <summary>Relay Broker &amp; Self-Hosting</summary>
+            <div class="settings-card-body">
+                <label class="hint" for="brokerUrlInput">MQTT over WebSocket URL (<code>wss://</code> required for remote hosts):</label>
+                <div class="broker-input-row">
+                    <input type="url" id="brokerUrlInput" placeholder="wss://broker.emqx.io:8084/mqtt" autocomplete="off" spellcheck="false">
+                    <button id="saveBrokerBtn" class="primary-btn" type="button">Save &amp; Reconnect</button>
+                    <button id="resetBrokerBtn" class="secondary-btn" type="button">Default</button>
+                </div>
+                <details class="self-host-guide">
+                    <summary>Self-host your own Mosquitto MQTT broker</summary>
+                    <p class="hint">Run Eclipse Mosquitto behind TLS (or local <code>ws://localhost:8084</code> for dev) using this config:</p>
+                    <pre class="code-snippet"><code># mosquitto.conf
+listener 8084
+protocol websockets
+allow_anonymous true
+# Put certfile/keyfile or a TLS reverse proxy (Caddy/Nginx) in front for wss://</code></pre>
+                    <pre class="code-snippet"><code>docker run -d --name clipbridge-mqtt -p 8084:8084 \
+  -v $(pwd)/mosquitto.conf:/mosquitto/config/mosquitto.conf eclipse-mosquitto:2</code></pre>
+                </details>
+            </div>
+        </details>
+
+        <div class="settings-card hidden" id="desktopSettingsCard">
+            <div class="settings-card-body">
+                <h3>Desktop Settings</h3>
+                <label class="toggle-label" for="autoLaunchToggle">
+                    <input type="checkbox" id="autoLaunchToggle">
+                    <span>Launch Clipbridge at system startup</span>
+                </label>
+                <p id="desktopShortcutsInfo" class="hint"></p>
+            </div>
+        </div>
 
         <!-- Download App Modal -->
         <div id="downloadModal" class="modal hidden">

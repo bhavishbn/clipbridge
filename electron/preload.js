@@ -1,7 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const CLIPBOARD_CHANNEL = 'clipboard-changed';
+const DESKTOP_ACTION_CHANNEL = 'desktop-action';
 const HOSTED_WEB_URL = 'https://bhavishbn.github.io/clipbridge/';
+const ALLOWED_ACTIONS = new Set(['send-clipboard', 'toggle-pause', 'settings-updated']);
 
 function normalizeClipboardPayload(payload) {
     if (typeof payload === 'string' && payload.length > 0) {
@@ -49,6 +51,20 @@ contextBridge.exposeInMainWorld('clipbridgeDesktop', Object.freeze({
             ipcRenderer.removeListener(CLIPBOARD_CHANNEL, listener);
         };
     },
+    onDesktopAction(callback) {
+        if (typeof callback !== 'function') {
+            return () => {};
+        }
+        const listener = (_event, action) => {
+            if (typeof action === 'string' && ALLOWED_ACTIONS.has(action)) {
+                callback(action);
+            }
+        };
+        ipcRenderer.on(DESKTOP_ACTION_CHANNEL, listener);
+        return () => {
+            ipcRenderer.removeListener(DESKTOP_ACTION_CHANNEL, listener);
+        };
+    },
     readClipboard() {
         return ipcRenderer.invoke('clipboard:read');
     },
@@ -57,5 +73,14 @@ contextBridge.exposeInMainWorld('clipbridgeDesktop', Object.freeze({
     },
     writeClipboardImage(dataUrl) {
         return ipcRenderer.invoke('clipboard:write-image', dataUrl);
+    },
+    getDesktopSettings() {
+        return ipcRenderer.invoke('desktop:get-settings');
+    },
+    setAutoLaunch(enabled) {
+        return ipcRenderer.invoke('desktop:set-auto-launch', Boolean(enabled));
+    },
+    setPausedState(paused) {
+        return ipcRenderer.invoke('desktop:set-paused', Boolean(paused));
     }
 }));

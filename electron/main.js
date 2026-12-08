@@ -1,14 +1,21 @@
-const { app, BrowserWindow, clipboard, ipcMain, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } = require('electron');
 const crypto = require('crypto');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
-let mainWindow;
+let mainWindow = null;
+let tray = null;
 let clipboardTimer = null;
 let lastClipboardText = '';
 let lastClipboardImageHash = '';
 let appFileUrl = '';
+let isQuitting = false;
+let currentPausedState = false;
+let sendShortcutRegistered = false;
+let showShortcutRegistered = false;
 
+const SEND_SHORTCUT = 'CommandOrControl+Shift+Alt+C';
+const SHOW_SHORTCUT = 'CommandOrControl+Shift+Alt+V';
 const MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH = 360 * 1024;
 const ALLOWED_EXTERNAL_URLS = new Set([
     'https://github.com/Bhavish49/clipbridge/releases',
@@ -27,6 +34,140 @@ function isAuthorizedSender(event) {
         return senderUrl.href === appFileUrl;
     } catch (_err) {
         return false;
+    }
+}
+
+function isAutoLaunchSupported() {
+    return process.platform === 'win32' || process.platform === 'darwin';
+}
+
+function getAutoLaunchEnabled() {
+    if (!isAutoLaunchSupported()) return false;
+    try {
+        return Boolean(app.getLoginItemSettings().openAtLogin);
+    } catch (_err) {
+        return false;
+    }
+}
+
+function setAutoLaunchEnabled(enabled) {
+    if (!isAutoLaunchSupported()) return false;
+    app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+    rebuildTrayMenu();
+    return getAutoLaunchEnabled();
+}
+
+function getDesktopSettings() {
+    return {
+        autoLaunchSupported: isAutoLaunchSupported(),
+        openAtLogin: getAutoLaunchEnabled(),
+        sendShortcut: SEND_SHORTCUT,
+        showShortcut: SHOW_SHORTCUT,
+        sendShortcutRegistered,
+        showShortcutRegistered
+    };
+}
+
+function showAndFocusWindow() {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow();
+        return;
+    }
+    if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+}
+
+function rebuildTrayMenu() {
+    if (!tray) return;
+    const autoLaunchSupported = isAutoLaunchSupported();
+    const menu = Menu.buildFromTemplate([
+        {
+            label: mainWindow && mainWindow.isVisible() ? 'Hide Clipbridge' : 'Show Clipbridge',
+            click: () => {
+                if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+                    mainWindow.hide();
+                } else {
+                    showAndFocusWindow();
+                }
+                rebuildTrayMenu();
+            }
+        },
+        {
+            label: 'Send Clipboard Now',
+            click: () => {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('desktop-action', 'send-clipboard');
+                }
+            }
+        },
+        {
+            label: 'Pause Sync',
+            type: 'checkbox',
+            checked: currentPausedState,
+            click: () => {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('desktop-action', 'toggle-pause');
+                }
+            }
+        },
+        { type: 'separator' },
+        {
+            label: autoLaunchSupported ? 'Launch at Startup' : 'Launch at Startup (Win/Mac only)',
+            type: 'checkbox',
+            enabled: autoLaunchSupported,
+            checked: getAutoLaunchEnabled(),
+            click: (item) => {
+                setAutoLaunchEnabled(item.checked);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('desktop-action', 'settings-updated');
+                }
+            }
+        },
+        { type: 'separator' },
+        {
+            label: 'Quit Clipbridge',
+            click: () => {
+                isQuitting = true;
+                app.quit();
+            }
+        }
+    ]);
+    tray.setContextMenu(menu);
+}
+
+function setupTray(iconPath) {
+    if (tray) return;
+    const rawIcon = nativeImage.createFromPath(iconPath);
+    const trayIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 16, height: 16 });
+    tray = new Tray(trayIcon);
+    tray.setToolTip('Clipbridge - Encrypted Clipboard Sync');
+    tray.on('click', () => {
+        showAndFocusWindow();
+        rebuildTrayMenu();
+    });
+    rebuildTrayMenu();
+}
+
+function registerGlobalShortcuts() {
+    try {
+        sendShortcutRegistered = globalShortcut.register(SEND_SHORTCUT, () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('desktop-action', 'send-clipboard');
+            }
+        });
+    } catch (_err) {
+        sendShortcutRegistered = false;
+    }
+    try {
+        showShortcutRegistered = globalShortcut.register(SHOW_SHORTCUT, () => {
+            showAndFocusWindow();
+            rebuildTrayMenu();
+        });
+    } catch (_err) {
+        showShortcutRegistered = false;
     }
 }
 
@@ -115,12 +256,25 @@ function createWindow() {
         mainWindow.webContents.openDevTools();
     }
 
+    mainWindow.on('close', (event) => {
+        if (!isQuitting && tray) {
+            event.preventDefault();
+            mainWindow.hide();
+            rebuildTrayMenu();
+        }
+    });
+
+    mainWindow.on('show', rebuildTrayMenu);
+    mainWindow.on('hide', rebuildTrayMenu);
+
     mainWindow.on('closed', () => {
         mainWindow = null;
     });
+
+    setupTray(iconPath);
 }
 
-function registerClipboardIpc() {
+function registerIpcHandlers() {
     ipcMain.handle('clipboard:read', (event) => {
         if (!isAuthorizedSender(event)) {
             throw new Error('Unauthorized IPC sender');
@@ -174,11 +328,36 @@ function registerClipboardIpc() {
         clipboard.writeImage(img);
         return true;
     });
+
+    ipcMain.handle('desktop:get-settings', (event) => {
+        if (!isAuthorizedSender(event)) {
+            throw new Error('Unauthorized IPC sender');
+        }
+        return getDesktopSettings();
+    });
+
+    ipcMain.handle('desktop:set-auto-launch', (event, enabled) => {
+        if (!isAuthorizedSender(event)) {
+            throw new Error('Unauthorized IPC sender');
+        }
+        setAutoLaunchEnabled(Boolean(enabled));
+        return getDesktopSettings();
+    });
+
+    ipcMain.handle('desktop:set-paused', (event, paused) => {
+        if (!isAuthorizedSender(event)) {
+            throw new Error('Unauthorized IPC sender');
+        }
+        currentPausedState = Boolean(paused);
+        rebuildTrayMenu();
+        return true;
+    });
 }
 
 app.whenReady().then(() => {
-    registerClipboardIpc();
+    registerIpcHandlers();
     createWindow();
+    registerGlobalShortcuts();
 
     // Seed baseline so startup clipboard is not emitted until user copies something new
     const initial = readCurrentClipboardPayload();
@@ -191,6 +370,8 @@ app.whenReady().then(() => {
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) {
             createWindow();
+        } else {
+            showAndFocusWindow();
         }
     });
 
@@ -229,12 +410,24 @@ app.whenReady().then(() => {
     }, 1000);
 });
 
-app.on('window-all-closed', () => {
+app.on('before-quit', () => {
+    isQuitting = true;
+});
+
+app.on('will-quit', () => {
     if (clipboardTimer) {
         clearInterval(clipboardTimer);
         clipboardTimer = null;
     }
-    if (process.platform !== 'darwin') {
+    globalShortcut.unregisterAll();
+    if (tray) {
+        tray.destroy();
+        tray = null;
+    }
+});
+
+app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && !tray) {
         app.quit();
     }
 });

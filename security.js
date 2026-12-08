@@ -18,6 +18,11 @@
     const MAX_IMAGE_DATA_URL_LENGTH = 360 * 1024;
     const MAX_ENVELOPE_BYTES = 500 * 1000;
     const MAX_DEVICE_LABEL_LENGTH = 64;
+    const FILE_CHUNK_RAW_BYTES = 192 * 1024;
+    const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+    const MAX_FILE_CHUNKS = Math.ceil(MAX_FILE_SIZE_BYTES / FILE_CHUNK_RAW_BYTES);
+    const MAX_CHUNK_B64_LENGTH = Math.ceil(FILE_CHUNK_RAW_BYTES / 3) * 4 + 4;
+    const HISTORY_PBKDF2_ITERATIONS = 310000;
 
     const ALLOWED_IMAGE_MIMES = Object.freeze([
         'image/png',
@@ -131,6 +136,256 @@
                 throw new Error('Forbidden object key');
             }
         }
+    }
+
+    function sanitizeFileName(rawName) {
+        if (typeof rawName !== 'string') return 'file.bin';
+        const normalized = rawName.replace(/\\/g, '/').split('/').pop() || '';
+        let cleaned = '';
+        for (let i = 0; i < normalized.length && cleaned.length < 180; i++) {
+            const code = normalized.charCodeAt(i);
+            if (code >= 0x20 && code !== 0x7f) {
+                cleaned += normalized[i];
+            }
+        }
+        cleaned = cleaned.replace(/^\.+/, '').trim();
+        return cleaned || 'file.bin';
+    }
+
+    function sanitizeMimeType(rawMime) {
+        if (typeof rawMime !== 'string') return 'application/octet-stream';
+        const cleaned = rawMime.trim().toLowerCase().slice(0, 128);
+        return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(cleaned)
+            ? cleaned
+            : 'application/octet-stream';
+    }
+
+    function validateBrokerUrl(rawUrl) {
+        if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+            throw new Error('Enter a broker WebSocket URL');
+        }
+        let parsed;
+        try {
+            parsed = new URL(rawUrl.trim());
+        } catch (_err) {
+            throw new Error('Invalid broker URL');
+        }
+        if (parsed.protocol === 'wss:') {
+            if (!parsed.hostname) {
+                throw new Error('Broker URL missing hostname');
+            }
+            return parsed.href;
+        }
+        if (parsed.protocol === 'ws:') {
+            const host = parsed.hostname.toLowerCase();
+            if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') {
+                return parsed.href;
+            }
+            throw new Error('Insecure ws:// is only allowed for localhost; use wss:// for remote brokers');
+        }
+        throw new Error('Broker URL must use wss:// (or ws://localhost for local testing)');
+    }
+
+    async function sha256Hex(bytes) {
+        const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        return bytesToHex(await sha256(arr));
+    }
+
+    function bytesToBase64(bytes) {
+        const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < arr.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, arr.subarray(i, i + chunk));
+        }
+        return btoa(binary);
+    }
+
+    function base64ToBytes(b64) {
+        if (typeof b64 !== 'string' || b64.length === 0 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+            throw new Error('Invalid base64 payload');
+        }
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    async function assembleAndVerifyFile({ expectedBytes, expectedSha256Hex, chunks }) {
+        if (!Array.isArray(chunks) || chunks.length === 0) {
+            throw new Error('Missing file chunks');
+        }
+        const combined = new Uint8Array(expectedBytes);
+        let offset = 0;
+        for (let i = 0; i < chunks.length; i++) {
+            const part = chunks[i];
+            if (!(part instanceof Uint8Array) || offset + part.length > expectedBytes) {
+                throw new Error('File chunk size mismatch');
+            }
+            combined.set(part, offset);
+            offset += part.length;
+        }
+        if (offset !== expectedBytes) {
+            throw new Error('Incomplete file transfer');
+        }
+        const actualHash = await sha256Hex(combined);
+        if (!timingSafeEqualStrings(actualHash, expectedSha256Hex)) {
+            throw new Error('File integrity check (SHA-256) failed');
+        }
+        return combined;
+    }
+
+    async function generateIdentityKeyPair() {
+        const subtle = getCrypto().subtle;
+        const kp = await subtle.generateKey(
+            { name: 'ECDSA', namedCurve: 'P-256' },
+            false,
+            ['sign', 'verify']
+        );
+        const spkiBytes = new Uint8Array(await subtle.exportKey('spki', kp.publicKey));
+        const fpHex = (await sha256Hex(spkiBytes)).slice(0, 16).toUpperCase();
+        const fingerprint = `${fpHex.slice(0, 4)}-${fpHex.slice(4, 8)}-${fpHex.slice(8, 12)}-${fpHex.slice(12, 16)}`;
+        return {
+            privateKey: kp.privateKey,
+            publicKey: kp.publicKey,
+            publicSpki: base64UrlEncode(spkiBytes),
+            fingerprint
+        };
+    }
+
+    async function computeIdentityFingerprint(publicSpki) {
+        const bytes = base64UrlDecode(publicSpki);
+        const fpHex = (await sha256Hex(bytes)).slice(0, 16).toUpperCase();
+        return `${fpHex.slice(0, 4)}-${fpHex.slice(4, 8)}-${fpHex.slice(8, 12)}-${fpHex.slice(12, 16)}`;
+    }
+
+    async function signIdentityProof(privateKey, transcriptHash) {
+        const sig = await getCrypto().subtle.sign(
+            { name: 'ECDSA', hash: 'SHA-256' },
+            privateKey,
+            encoder.encode(`clipbridge:id:v1|${transcriptHash}`)
+        );
+        return base64UrlEncode(new Uint8Array(sig));
+    }
+
+    async function verifyIdentityProof(publicSpki, transcriptHash, sigB64u) {
+        const spkiBytes = base64UrlDecode(publicSpki);
+        if (spkiBytes.length < 65 || spkiBytes.length > 256) {
+            return false;
+        }
+        const sigBytes = base64UrlDecode(sigB64u);
+        const pubKey = await getCrypto().subtle.importKey(
+            'spki',
+            spkiBytes,
+            { name: 'ECDSA', namedCurve: 'P-256' },
+            false,
+            ['verify']
+        );
+        return getCrypto().subtle.verify(
+            { name: 'ECDSA', hash: 'SHA-256' },
+            pubKey,
+            sigBytes,
+            encoder.encode(`clipbridge:id:v1|${transcriptHash}`)
+        );
+    }
+
+    async function deriveHistoryKey(passphrase, saltBytes, iterations = HISTORY_PBKDF2_ITERATIONS) {
+        if (typeof passphrase !== 'string' || passphrase.length < 4) {
+            throw new Error('Passphrase must be at least 4 characters');
+        }
+        const subtle = getCrypto().subtle;
+        const baseKey = await subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+        return subtle.deriveKey(
+            { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+            baseKey,
+            { name: 'AES-GCM', length: 256 },
+            false,
+            ['encrypt', 'decrypt']
+        );
+    }
+
+    async function encryptHistoryWithPassphrase(items, passphrase) {
+        if (!Array.isArray(items)) {
+            throw new Error('History must be an array');
+        }
+        const sanitized = items.map((item) => ({
+            id: typeof item.id === 'string' ? item.id.slice(0, 64) : generateRandomId(8),
+            type: item.type === 'image' || item.type === 'file' ? item.type : 'text',
+            data: typeof item.data === 'string' ? item.data : '',
+            mimeType: item.mimeType || null,
+            fileName: item.fileName ? sanitizeFileName(item.fileName) : null,
+            totalBytes: Number.isSafeInteger(item.totalBytes) ? item.totalBytes : null,
+            direction: item.direction === 'sent' ? 'sent' : 'received',
+            timestamp: item.timestamp ? new Date(item.timestamp).toISOString() : new Date().toISOString(),
+            pinned: Boolean(item.pinned)
+        }));
+        const salt = getRandomBytes(16);
+        const iv = getRandomBytes(12);
+        const key = await deriveHistoryKey(passphrase, salt, HISTORY_PBKDF2_ITERATIONS);
+        const ct = await getCrypto().subtle.encrypt(
+            { name: 'AES-GCM', iv, additionalData: encoder.encode('clipbridge:history:v1') },
+            key,
+            encoder.encode(JSON.stringify(sanitized))
+        );
+        return JSON.stringify({
+            v: 1,
+            kdf: 'PBKDF2-SHA-256',
+            iter: HISTORY_PBKDF2_ITERATIONS,
+            salt: base64UrlEncode(salt),
+            iv: base64UrlEncode(iv),
+            ct: base64UrlEncode(new Uint8Array(ct))
+        });
+    }
+
+    async function decryptHistoryWithPassphrase(encryptedJson, passphrase) {
+        const box = parseSafeJsonObject(encryptedJson);
+        if (box.v !== 1 || box.kdf !== 'PBKDF2-SHA-256' || !Number.isSafeInteger(box.iter) || box.iter < 100000) {
+            throw new Error('Invalid encrypted history envelope');
+        }
+        const salt = base64UrlDecode(box.salt);
+        const iv = base64UrlDecode(box.iv);
+        const ct = base64UrlDecode(box.ct);
+        if (salt.length !== 16 || iv.length !== 12) {
+            throw new Error('Corrupt encrypted history parameters');
+        }
+        const key = await deriveHistoryKey(passphrase, salt, box.iter);
+        const plain = await getCrypto().subtle.decrypt(
+            { name: 'AES-GCM', iv, additionalData: encoder.encode('clipbridge:history:v1') },
+            key,
+            ct
+        );
+        const parsed = JSON.parse(decoder.decode(new Uint8Array(plain)));
+        if (!Array.isArray(parsed)) {
+            throw new Error('Invalid history payload');
+        }
+        const out = [];
+        for (const entry of parsed) {
+            if (!isPlainObject(entry)) continue;
+            assertSafeObjectKeys(entry);
+            if (entry.type === 'image') {
+                validateImageContent(entry.mimeType, entry.data);
+            } else if (entry.type === 'text') {
+                if (typeof entry.data !== 'string' || entry.data.length > MAX_TEXT_LENGTH) continue;
+            } else if (entry.type === 'file') {
+                if (typeof entry.data !== 'string' || entry.data.length > MAX_FILE_LABEL_LENGTH) continue;
+            } else {
+                continue;
+            }
+            out.push({
+                id: typeof entry.id === 'string' ? entry.id.slice(0, 64) : generateRandomId(8),
+                type: entry.type,
+                data: entry.data,
+                mimeType: entry.mimeType || null,
+                fileName: entry.fileName ? sanitizeFileName(entry.fileName) : null,
+                totalBytes: Number.isSafeInteger(entry.totalBytes) ? entry.totalBytes : null,
+                direction: entry.direction === 'sent' ? 'sent' : 'received',
+                timestamp: new Date(entry.timestamp || Date.now()),
+                pinned: Boolean(entry.pinned)
+            });
+        }
+        return out;
     }
 
     function parseSafeJsonObject(raw) {
@@ -499,12 +754,25 @@
             case 'pair_confirm': {
                 if (!isValidHexId(msg.senderId)) throw new Error('Invalid pair_confirm senderId');
                 if (!isValidHexId(msg.transcriptHash, 64)) throw new Error('Invalid transcriptHash');
-                return {
+                const out = {
                     v: PROTOCOL_VERSION,
                     type: 'pair_confirm',
                     senderId: msg.senderId,
                     transcriptHash: msg.transcriptHash
                 };
+                if (msg.identityPubSpki !== undefined || msg.identitySig !== undefined) {
+                    if (
+                        typeof msg.identityPubSpki !== 'string' ||
+                        !/^[A-Za-z0-9_-]{80,256}$/.test(msg.identityPubSpki) ||
+                        typeof msg.identitySig !== 'string' ||
+                        !/^[A-Za-z0-9_-]{40,256}$/.test(msg.identitySig)
+                    ) {
+                        throw new Error('Invalid identity signature fields');
+                    }
+                    out.identityPubSpki = msg.identityPubSpki;
+                    out.identitySig = msg.identitySig;
+                }
+                return out;
             }
             case 'pair_rejected': {
                 const reason = ALLOWED_REJECT_REASONS.includes(msg.reason) ? msg.reason : 'rejected';
@@ -574,6 +842,59 @@
                     type: 'file',
                     payload: msg.payload,
                     mimeType: null
+                };
+            }
+            case 'file_start': {
+                if (!isValidHexId(msg.transferId)) throw new Error('Invalid transferId');
+                if (typeof msg.fileName !== 'string' || msg.fileName.length === 0) throw new Error('Invalid fileName');
+                if (!Number.isSafeInteger(msg.totalBytes) || msg.totalBytes < 1 || msg.totalBytes > MAX_FILE_SIZE_BYTES) {
+                    throw new Error(`File exceeds maximum size (${Math.floor(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit)`);
+                }
+                const expectedChunks = Math.ceil(msg.totalBytes / FILE_CHUNK_RAW_BYTES);
+                if (!Number.isSafeInteger(msg.totalChunks) || msg.totalChunks !== expectedChunks || msg.totalChunks > MAX_FILE_CHUNKS) {
+                    throw new Error('Invalid totalChunks');
+                }
+                if (!isValidHexId(msg.sha256Hex, 64)) throw new Error('Invalid sha256Hex');
+                return {
+                    v: PROTOCOL_VERSION,
+                    type: 'file_start',
+                    transferId: msg.transferId,
+                    fileName: sanitizeFileName(msg.fileName),
+                    mimeType: sanitizeMimeType(msg.mimeType),
+                    totalBytes: msg.totalBytes,
+                    totalChunks: msg.totalChunks,
+                    sha256Hex: msg.sha256Hex
+                };
+            }
+            case 'file_chunk': {
+                if (!isValidHexId(msg.transferId)) throw new Error('Invalid transferId');
+                if (!Number.isSafeInteger(msg.chunkIndex) || msg.chunkIndex < 0 || msg.chunkIndex >= MAX_FILE_CHUNKS) {
+                    throw new Error('Invalid chunkIndex');
+                }
+                if (
+                    typeof msg.dataB64 !== 'string' ||
+                    msg.dataB64.length === 0 ||
+                    msg.dataB64.length > MAX_CHUNK_B64_LENGTH ||
+                    msg.dataB64.length % 4 !== 0 ||
+                    !/^[A-Za-z0-9+/]+={0,2}$/.test(msg.dataB64)
+                ) {
+                    throw new Error('Invalid file chunk payload');
+                }
+                return {
+                    v: PROTOCOL_VERSION,
+                    type: 'file_chunk',
+                    transferId: msg.transferId,
+                    chunkIndex: msg.chunkIndex,
+                    dataB64: msg.dataB64
+                };
+            }
+            case 'file_cancel': {
+                if (!isValidHexId(msg.transferId)) throw new Error('Invalid transferId');
+                return {
+                    v: PROTOCOL_VERSION,
+                    type: 'file_cancel',
+                    transferId: msg.transferId,
+                    reason: typeof msg.reason === 'string' ? msg.reason.slice(0, 64) : 'cancelled'
                 };
             }
             default:
@@ -651,6 +972,7 @@
         const nowFn = typeof options.now === 'function' ? options.now : Date.now;
         const ttlMs = Number.isFinite(options.ttlMs) && options.ttlMs > 0 ? options.ttlMs : PAIRING_TTL_MS;
         const deviceLabel = sanitizeDeviceLabel(options.deviceLabel || 'Desktop');
+        const identityKeyPair = options.identityKeyPair || null;
         const hostId = generateRandomId(16);
 
         let phase = 'idle';
@@ -902,6 +1224,22 @@
                         const rotated = await rotatePairing('transcript_mismatch');
                         return { event: 'mismatch', rejectPacket, rotated };
                     }
+                    if (msg.identityPubSpki) {
+                        const validSig = await verifyIdentityProof(msg.identityPubSpki, pending.transcriptHash, msg.identitySig);
+                        if (!validSig) {
+                            const rejectPacket = await encryptSession({
+                                v: PROTOCOL_VERSION,
+                                type: 'pair_rejected',
+                                reason: 'invalid'
+                            });
+                            const rotated = await rotatePairing('identity_invalid');
+                            return { event: 'mismatch', rejectPacket, rotated };
+                        }
+                        pending.peerIdentity = {
+                            publicSpki: msg.identityPubSpki,
+                            fingerprint: await computeIdentityFingerprint(msg.identityPubSpki)
+                        };
+                    }
                     pending.remoteConfirmed = true;
                     if (pending.localConfirmed) {
                         return finalizePairedSession();
@@ -932,7 +1270,8 @@
                 sessionAesKey: pending.sessionAesKey,
                 partnerId: pending.guestId,
                 peerLabel: pending.guestLabel,
-                sasCode: pending.sasCode
+                sasCode: pending.sasCode,
+                peerIdentity: pending.peerIdentity || null
             };
             pending = null;
             phase = 'paired';
@@ -943,7 +1282,8 @@
                 oldPairingTopic,
                 sessionTopic: session.sessionTopic,
                 peerLabel: session.peerLabel,
-                sasCode: session.sasCode
+                sasCode: session.sasCode,
+                peerIdentity: session.peerIdentity
             };
         }
 
@@ -952,12 +1292,17 @@
                 throw new Error('No pending handshake to confirm');
             }
             pending.localConfirmed = true;
-            const confirmPacket = await encryptSession({
+            const confirmMsg = {
                 v: PROTOCOL_VERSION,
                 type: 'pair_confirm',
                 senderId: hostId,
                 transcriptHash: pending.transcriptHash
-            });
+            };
+            if (identityKeyPair && identityKeyPair.privateKey && identityKeyPair.publicSpki) {
+                confirmMsg.identityPubSpki = identityKeyPair.publicSpki;
+                confirmMsg.identitySig = await signIdentityProof(identityKeyPair.privateKey, pending.transcriptHash);
+            }
+            const confirmPacket = await encryptSession(confirmMsg);
             if (pending.remoteConfirmed) {
                 const finalized = finalizePairedSession();
                 return { ...finalized, confirmPacket };
@@ -1027,6 +1372,7 @@
 
     async function createGuestController(options = {}) {
         const deviceLabel = sanitizeDeviceLabel(options.deviceLabel || 'Guest');
+        const identityKeyPair = options.identityKeyPair || null;
         const parsed = parsePairingInput(options.pairingInput);
         const guestId = generateRandomId(16);
         const pairingMaterial = await derivePairingMaterial(parsed.secretBytes);
@@ -1201,6 +1547,24 @@
                         session = null;
                         return { event: 'mismatch', rejectPacket };
                     }
+                    if (msg.identityPubSpki) {
+                        const validSig = await verifyIdentityProof(msg.identityPubSpki, session.transcriptHash, msg.identitySig);
+                        if (!validSig) {
+                            const rejectPacket = await encryptSession({
+                                v: PROTOCOL_VERSION,
+                                type: 'pair_rejected',
+                                reason: 'invalid'
+                            });
+                            phase = 'rejected';
+                            wipePairingMaterial();
+                            session = null;
+                            return { event: 'mismatch', rejectPacket };
+                        }
+                        session.peerIdentity = {
+                            publicSpki: msg.identityPubSpki,
+                            fingerprint: await computeIdentityFingerprint(msg.identityPubSpki)
+                        };
+                    }
                     session.remoteConfirmed = true;
                     if (session.localConfirmed) {
                         phase = 'paired';
@@ -1210,7 +1574,8 @@
                             oldPairingTopic: pairingMaterial.pairingTopic,
                             sessionTopic: session.sessionTopic,
                             peerLabel: session.peerLabel,
-                            sasCode: session.sasCode
+                            sasCode: session.sasCode,
+                            peerIdentity: session.peerIdentity || null
                         };
                     }
                     return { event: 'remote_confirmed' };
@@ -1237,12 +1602,17 @@
                 throw new Error('No pending handshake to confirm');
             }
             session.localConfirmed = true;
-            const confirmPacket = await encryptSession({
+            const confirmMsg = {
                 v: PROTOCOL_VERSION,
                 type: 'pair_confirm',
                 senderId: guestId,
                 transcriptHash: session.transcriptHash
-            });
+            };
+            if (identityKeyPair && identityKeyPair.privateKey && identityKeyPair.publicSpki) {
+                confirmMsg.identityPubSpki = identityKeyPair.publicSpki;
+                confirmMsg.identitySig = await signIdentityProof(identityKeyPair.privateKey, session.transcriptHash);
+            }
+            const confirmPacket = await encryptSession(confirmMsg);
             if (session.remoteConfirmed) {
                 phase = 'paired';
                 wipePairingMaterial();
@@ -1252,6 +1622,7 @@
                     sessionTopic: session.sessionTopic,
                     peerLabel: session.peerLabel,
                     sasCode: session.sasCode,
+                    peerIdentity: session.peerIdentity || null,
                     confirmPacket
                 };
             }
@@ -1399,10 +1770,26 @@
         MAX_FILE_LABEL_LENGTH,
         MAX_IMAGE_DATA_URL_LENGTH,
         MAX_ENVELOPE_BYTES,
+        FILE_CHUNK_RAW_BYTES,
+        MAX_FILE_SIZE_BYTES,
+        MAX_FILE_CHUNKS,
         ALLOWED_IMAGE_MIMES,
         generateRandomId,
         base64UrlEncode,
         base64UrlDecode,
+        bytesToBase64,
+        base64ToBytes,
+        sha256Hex,
+        sanitizeFileName,
+        sanitizeMimeType,
+        validateBrokerUrl,
+        assembleAndVerifyFile,
+        generateIdentityKeyPair,
+        computeIdentityFingerprint,
+        signIdentityProof,
+        verifyIdentityProof,
+        encryptHistoryWithPassphrase,
+        decryptHistoryWithPassphrase,
         generatePairingSecret,
         parsePairingInput,
         derivePairingMaterial,
