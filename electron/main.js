@@ -1,14 +1,14 @@
 const { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } = require('electron');
 const crypto = require('crypto');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { fileURLToPath } = require('url');
 
 let mainWindow = null;
 let tray = null;
 let clipboardTimer = null;
 let lastClipboardText = '';
 let lastClipboardImageHash = '';
-let appFileUrl = '';
+let appHtmlResolvedPath = '';
 let isQuitting = false;
 let currentPausedState = false;
 let sendShortcutRegistered = false;
@@ -26,15 +26,22 @@ function hashBuffer(buf) {
     return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function isAuthorizedSender(event) {
+function isSameAppFileUrl(rawUrl) {
     try {
-        const senderUrl = new URL(event.senderFrame.url);
-        senderUrl.hash = '';
-        senderUrl.search = '';
-        return senderUrl.href === appFileUrl;
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'file:') return false;
+        const resolved = path.resolve(fileURLToPath(parsed));
+        if (process.platform === 'win32') {
+            return resolved.toLowerCase() === appHtmlResolvedPath.toLowerCase();
+        }
+        return resolved === appHtmlResolvedPath;
     } catch (_err) {
         return false;
     }
+}
+
+function isAuthorizedSender(event) {
+    return Boolean(event && event.senderFrame && isSameAppFileUrl(event.senderFrame.url));
 }
 
 function isAutoLaunchSupported() {
@@ -211,7 +218,7 @@ function createWindow() {
     const webRoot = app.isPackaged ? __dirname : path.join(__dirname, '..');
     const appHtmlPath = path.join(webRoot, 'index.html');
     const iconPath = path.join(webRoot, 'assets', 'icon.png');
-    appFileUrl = pathToFileURL(appHtmlPath).href;
+    appHtmlResolvedPath = path.resolve(appHtmlPath);
 
     mainWindow = new BrowserWindow({
         width: 1200,
@@ -238,14 +245,7 @@ function createWindow() {
     });
 
     mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-        try {
-            const targetBase = new URL(targetUrl);
-            targetBase.hash = '';
-            targetBase.search = '';
-            if (targetBase.href !== appFileUrl) {
-                event.preventDefault();
-            }
-        } catch (_err) {
+        if (!isSameAppFileUrl(targetUrl)) {
             event.preventDefault();
         }
     });
