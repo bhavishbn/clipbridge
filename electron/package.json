@@ -1,60 +1,60 @@
 {
-  "name": "clipbridge",
-  "version": "1.0.0",
-  "description": "Seamlessly sync your clipboard between devices",
-  "main": "main.js",
-  "scripts": {
-    "start": "electron .",
-    "build": "electron-builder",
-    "build:win": "electron-builder --win",
-    "build:mac": "electron-builder --mac",
-    "build:linux": "electron-builder --linux"
-  },
-  "build": {
-    "appId": "com.clipbridge.app",
-    "productName": "Clipbridge",
-    "directories": {
-      "output": "dist"
+    "name": "clipbridge",
+    "version": "1.0.0",
+    "description": "Seamlessly sync your clipboard between devices",
+    "main": "main.js",
+    "scripts": {
+        "start": "electron .",
+        "build": "electron-builder",
+        "build:win": "electron-builder --win",
+        "build:mac": "electron-builder --mac",
+        "build:linux": "electron-builder --linux"
     },
-    "files": [
-      "main.js",
-      "preload.js",
-      {
-        "from": "..",
-        "to": ".",
-        "filter": [
-          "index.html",
-          "styles.css",
-          "app.js",
-          "security.js",
-          "src/**",
-          "manifest.json",
-          "vendor/**",
-          "assets/**"
-        ]
-      }
-    ],
-    "win": {
-      "target": "nsis",
-      "icon": "../assets/icon.png",
-      "signAndEditExecutable": false
+    "build": {
+        "appId": "com.clipbridge.app",
+        "productName": "Clipbridge",
+        "directories": {
+            "output": "dist"
+        },
+        "files": [
+            "main.js",
+            "preload.js",
+            {
+                "from": "..",
+                "to": ".",
+                "filter": [
+                    "index.html",
+                    "styles.css",
+                    "app.js",
+                    "security.js",
+                    "src/**",
+                    "manifest.json",
+                    "vendor/**",
+                    "assets/**"
+                ]
+            }
+        ],
+        "win": {
+            "target": "nsis",
+            "icon": "../assets/icon.png",
+            "signAndEditExecutable": false
+        },
+        "mac": {
+            "target": "dmg",
+            "icon": "../assets/icon.png"
+        },
+        "linux": {
+            "target": [
+                "AppImage",
+                "deb"
+            ],
+            "icon": "../assets/icon.png"
+        }
     },
-    "mac": {
-      "target": "dmg",
-      "icon": "../assets/icon.png"
+    "devDependencies": {
+        "electron": "28.3.3",
+        "electron-builder": "24.13.3"
     },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "icon": "../assets/icon.png"
-    }
-  },
-  "devDependencies": {
-    "electron": "28.3.3",
-    "electron-builder": "24.13.3"
-  },
-  "author": "Bhavish49",
-  "license": "MIT"
+    "author": "Bhavish49",
+    "license": "MIT"
 }

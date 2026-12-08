@@ -40,17 +40,7 @@
     }
 
     function createMqttManager(opts) {
-        const {
-            mqttLib,
-            sec,
-            clientId,
-            onConnecting,
-            onConnect,
-            onMessage,
-            onError,
-            onOffline,
-            onReconnect
-        } = opts;
+        const { mqttLib, sec, clientId, onConnecting, onConnect, onMessage, onError, onOffline, onReconnect } = opts;
 
         let client = null;
         let connected = false;
@@ -120,7 +110,9 @@
 
         async function connect(brokerUrl) {
             if (client) {
-                try { client.end(true); } catch (_e) {}
+                try {
+                    client.end(true);
+                } catch (_e) {}
                 client = null;
             }
             connected = false;
@@ -181,7 +173,9 @@
 
         function close() {
             if (client) {
-                try { client.end(true); } catch (_e) {}
+                try {
+                    client.end(true);
+                } catch (_e) {}
                 client = null;
             }
             connected = false;

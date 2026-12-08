@@ -83,7 +83,9 @@
             }
             const unsupportedImage = item.types.find((type) => type.startsWith('image/'));
             if (unsupportedImage) {
-                throw new Error(`Unsupported clipboard image format (${unsupportedImage}). Supported: PNG, JPEG, WebP, GIF.`);
+                throw new Error(
+                    `Unsupported clipboard image format (${unsupportedImage}). Supported: PNG, JPEG, WebP, GIF.`
+                );
             }
             const fileType = item.types.find((type) => type === 'application/x-webkit-file-list');
             if (fileType) {
@@ -127,12 +129,11 @@
                     onNotify('Browser clipboard does not preserve GIFs — image saved in history (use Download)');
                     return;
                 }
-                const blob = content.mimeType === 'image/png'
-                    ? base64ToBlob(sec, content.data, 'image/png')
-                    : await convertImageDataUrlToPngBlob(content.data);
-                await navigator.clipboard.write([
-                    new ClipboardItem({ 'image/png': blob })
-                ]);
+                const blob =
+                    content.mimeType === 'image/png'
+                        ? base64ToBlob(sec, content.data, 'image/png')
+                        : await convertImageDataUrlToPngBlob(content.data);
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
                 onNotify('Received encrypted image');
                 return;
             }
@@ -288,14 +289,17 @@
 
                 const blob = new Blob([rawBytes], { type: mimeType });
                 const objectUrl = URL.createObjectURL(blob);
-                onFileReady({
-                    type: 'file',
-                    data: fileName,
-                    fileName,
-                    mimeType,
-                    totalBytes,
-                    objectUrl
-                }, 'sent');
+                onFileReady(
+                    {
+                        type: 'file',
+                        data: fileName,
+                        fileName,
+                        mimeType,
+                        totalBytes,
+                        objectUrl
+                    },
+                    'sent'
+                );
                 onNotify(`Sent encrypted file: ${fileName}`);
             } catch (err) {
                 onNotify(err.message || 'File transfer failed');
@@ -370,14 +374,17 @@
                         });
                         const blob = new Blob([combined], { type: transfer.mimeType });
                         const objectUrl = URL.createObjectURL(blob);
-                        onFileReady({
-                            type: 'file',
-                            data: transfer.fileName,
-                            fileName: transfer.fileName,
-                            mimeType: transfer.mimeType,
-                            totalBytes: transfer.totalBytes,
-                            objectUrl
-                        }, 'received');
+                        onFileReady(
+                            {
+                                type: 'file',
+                                data: transfer.fileName,
+                                fileName: transfer.fileName,
+                                mimeType: transfer.mimeType,
+                                totalBytes: transfer.totalBytes,
+                                objectUrl
+                            },
+                            'received'
+                        );
                         onNotify(`Received file: ${transfer.fileName}`);
                     } catch (err) {
                         onNotify(err.message || 'File verification failed');

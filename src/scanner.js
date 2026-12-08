@@ -92,7 +92,7 @@
                 cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
                 scannerVideo.srcObject = cameraStream;
                 scannerHint.textContent = hasNative
-                    ? 'Point your camera at the other device\'s QR code.'
+                    ? "Point your camera at the other device's QR code."
                     : 'Point your camera at the QR code (using compatibility scanner), or choose Scan QR Image.';
                 await scannerVideo.play();
                 const nativeDetector = hasNative ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
@@ -105,7 +105,7 @@
                             scannerVideo.videoHeight,
                             nativeDetector
                         );
-                        if (rawValue && await handleDecodedQrText(rawValue)) {
+                        if (rawValue && (await handleDecodedQrText(rawValue))) {
                             return;
                         }
                     }
@@ -136,8 +136,14 @@
                         img.onerror = reject;
                         img.src = objectUrl;
                     });
-                    const nativeDetector = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
-                    const rawValue = await decodeQrFromImageSource(img, img.naturalWidth, img.naturalHeight, nativeDetector);
+                    const nativeDetector =
+                        'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+                    const rawValue = await decodeQrFromImageSource(
+                        img,
+                        img.naturalWidth,
+                        img.naturalHeight,
+                        nativeDetector
+                    );
                     if (!rawValue) {
                         scannerHint.textContent = 'No QR code found in that image.';
                         return;

@@ -24,20 +24,9 @@
     const MAX_CHUNK_B64_LENGTH = Math.ceil(FILE_CHUNK_RAW_BYTES / 3) * 4 + 4;
     const HISTORY_PBKDF2_ITERATIONS = 310000;
 
-    const ALLOWED_IMAGE_MIMES = Object.freeze([
-        'image/png',
-        'image/jpeg',
-        'image/webp',
-        'image/gif'
-    ]);
+    const ALLOWED_IMAGE_MIMES = Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
-    const ALLOWED_REJECT_REASONS = Object.freeze([
-        'rejected',
-        'busy',
-        'expired',
-        'invalid',
-        'mismatch'
-    ]);
+    const ALLOWED_REJECT_REASONS = Object.freeze(['rejected', 'busy', 'expired', 'invalid', 'mismatch']);
 
     const encoder = new TextEncoder();
     const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -155,9 +144,7 @@
     function sanitizeMimeType(rawMime) {
         if (typeof rawMime !== 'string') return 'application/octet-stream';
         const cleaned = rawMime.trim().toLowerCase().slice(0, 128);
-        return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(cleaned)
-            ? cleaned
-            : 'application/octet-stream';
+        return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(cleaned) ? cleaned : 'application/octet-stream';
     }
 
     function validateBrokerUrl(rawUrl) {
@@ -202,7 +189,12 @@
     }
 
     function base64ToBytes(b64) {
-        if (typeof b64 !== 'string' || b64.length === 0 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+        if (
+            typeof b64 !== 'string' ||
+            b64.length === 0 ||
+            b64.length % 4 !== 0 ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)
+        ) {
             throw new Error('Invalid base64 payload');
         }
         const binary = atob(b64);
@@ -239,11 +231,7 @@
 
     async function generateIdentityKeyPair() {
         const subtle = getCrypto().subtle;
-        const kp = await subtle.generateKey(
-            { name: 'ECDSA', namedCurve: 'P-256' },
-            false,
-            ['sign', 'verify']
-        );
+        const kp = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
         const spkiBytes = new Uint8Array(await subtle.exportKey('spki', kp.publicKey));
         const fpHex = (await sha256Hex(spkiBytes)).slice(0, 16).toUpperCase();
         const fingerprint = `${fpHex.slice(0, 4)}-${fpHex.slice(4, 8)}-${fpHex.slice(8, 12)}-${fpHex.slice(12, 16)}`;
@@ -508,11 +496,7 @@
 
     async function generateEphemeralKeyPair() {
         const subtle = getCrypto().subtle;
-        const keyPair = await subtle.generateKey(
-            { name: 'ECDH', namedCurve: 'P-256' },
-            false,
-            ['deriveBits']
-        );
+        const keyPair = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
         const spki = await subtle.exportKey('spki', keyPair.publicKey);
         return {
             privateKey: keyPair.privateKey,
@@ -525,13 +509,7 @@
         if (bytes.length < 65 || bytes.length > 256) {
             throw new Error('Invalid ECDH public key length');
         }
-        return getCrypto().subtle.importKey(
-            'spki',
-            bytes,
-            { name: 'ECDH', namedCurve: 'P-256' },
-            false,
-            []
-        );
+        return getCrypto().subtle.importKey('spki', bytes, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
     }
 
     async function computeCommitment({ pairingTopicId, guestId, guestPubSpki, commitNonce }) {
@@ -576,11 +554,7 @@
     }) {
         const peerKey = await importEphemeralPublicKey(peerPublicSpki);
         const sharedBits = new Uint8Array(
-            await getCrypto().subtle.deriveBits(
-                { name: 'ECDH', public: peerKey },
-                myPrivateKey,
-                256
-            )
+            await getCrypto().subtle.deriveBits({ name: 'ECDH', public: peerKey }, myPrivateKey, 256)
         );
         const transcriptStr = [
             'clipbridge:handshake:v1',
@@ -814,7 +788,11 @@
                 };
             }
             case 'text': {
-                if (typeof msg.payload !== 'string' || msg.payload.length === 0 || msg.payload.length > MAX_TEXT_LENGTH) {
+                if (
+                    typeof msg.payload !== 'string' ||
+                    msg.payload.length === 0 ||
+                    msg.payload.length > MAX_TEXT_LENGTH
+                ) {
                     throw new Error('Invalid text payload');
                 }
                 return {
@@ -834,7 +812,11 @@
                 };
             }
             case 'file': {
-                if (typeof msg.payload !== 'string' || msg.payload.length === 0 || msg.payload.length > MAX_FILE_LABEL_LENGTH) {
+                if (
+                    typeof msg.payload !== 'string' ||
+                    msg.payload.length === 0 ||
+                    msg.payload.length > MAX_FILE_LABEL_LENGTH
+                ) {
                     throw new Error('Invalid file payload');
                 }
                 return {
@@ -847,11 +829,21 @@
             case 'file_start': {
                 if (!isValidHexId(msg.transferId)) throw new Error('Invalid transferId');
                 if (typeof msg.fileName !== 'string' || msg.fileName.length === 0) throw new Error('Invalid fileName');
-                if (!Number.isSafeInteger(msg.totalBytes) || msg.totalBytes < 1 || msg.totalBytes > MAX_FILE_SIZE_BYTES) {
-                    throw new Error(`File exceeds maximum size (${Math.floor(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit)`);
+                if (
+                    !Number.isSafeInteger(msg.totalBytes) ||
+                    msg.totalBytes < 1 ||
+                    msg.totalBytes > MAX_FILE_SIZE_BYTES
+                ) {
+                    throw new Error(
+                        `File exceeds maximum size (${Math.floor(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit)`
+                    );
                 }
                 const expectedChunks = Math.ceil(msg.totalBytes / FILE_CHUNK_RAW_BYTES);
-                if (!Number.isSafeInteger(msg.totalChunks) || msg.totalChunks !== expectedChunks || msg.totalChunks > MAX_FILE_CHUNKS) {
+                if (
+                    !Number.isSafeInteger(msg.totalChunks) ||
+                    msg.totalChunks !== expectedChunks ||
+                    msg.totalChunks > MAX_FILE_CHUNKS
+                ) {
                     throw new Error('Invalid totalChunks');
                 }
                 if (!isValidHexId(msg.sha256Hex, 64)) throw new Error('Invalid sha256Hex');
@@ -907,11 +899,7 @@
         const iv = getRandomBytes(12);
         const plaintext = encoder.encode(JSON.stringify(validated));
         const aad = buildAad(topic, sid, sender, seq);
-        const ctBuf = await getCrypto().subtle.encrypt(
-            { name: 'AES-GCM', iv, additionalData: aad },
-            key,
-            plaintext
-        );
+        const ctBuf = await getCrypto().subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, plaintext);
         const envelopeJson = JSON.stringify({
             v: PROTOCOL_VERSION,
             sid,
@@ -928,9 +916,10 @@
     }
 
     async function decryptEnvelope({ key, topic, envelopeRaw, replayGuard }) {
-        const envelopeStr = typeof envelopeRaw === 'string'
-            ? envelopeRaw
-            : decoder.decode(envelopeRaw instanceof Uint8Array ? envelopeRaw : new Uint8Array(envelopeRaw));
+        const envelopeStr =
+            typeof envelopeRaw === 'string'
+                ? envelopeRaw
+                : decoder.decode(envelopeRaw instanceof Uint8Array ? envelopeRaw : new Uint8Array(envelopeRaw));
 
         if (encoder.encode(envelopeStr).length > MAX_ENVELOPE_BYTES) {
             throw new Error('Envelope exceeds maximum size');
@@ -948,11 +937,7 @@
         const ct = base64UrlDecode(env.ct);
         const aad = buildAad(topic, env.sid, env.sender, env.seq);
 
-        const plainBuf = await getCrypto().subtle.decrypt(
-            { name: 'AES-GCM', iv, additionalData: aad },
-            key,
-            ct
-        );
+        const plainBuf = await getCrypto().subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, ct);
 
         const innerObj = parseSafeJsonObject(decoder.decode(new Uint8Array(plainBuf)));
         const validated = validateInnerMessage(innerObj);
@@ -1006,7 +991,7 @@
 
         async function rotatePairing(reason = 'rotated') {
             const oldPairingTopic = pairingMaterial ? pairingMaterial.pairingTopic : null;
-            const oldSessionTopic = session ? session.sessionTopic : (pending ? pending.sessionTopic : null);
+            const oldSessionTopic = session ? session.sessionTopic : pending ? pending.sessionTopic : null;
             wipePendingAndSession();
             wipePairing();
             rejectedGuestIds.clear();
@@ -1225,7 +1210,11 @@
                         return { event: 'mismatch', rejectPacket, rotated };
                     }
                     if (msg.identityPubSpki) {
-                        const validSig = await verifyIdentityProof(msg.identityPubSpki, pending.transcriptHash, msg.identitySig);
+                        const validSig = await verifyIdentityProof(
+                            msg.identityPubSpki,
+                            pending.transcriptHash,
+                            msg.identitySig
+                        );
                         if (!validSig) {
                             const rejectPacket = await encryptSession({
                                 v: PROTOCOL_VERSION,
@@ -1354,12 +1343,15 @@
         return {
             getHostId: () => hostId,
             getPhase: () => phase,
-            getPairingInfo: () => pairingMaterial && pairing ? {
-                pairingTopic: pairingMaterial.pairingTopic,
-                pairingCode: pairing.pairingCode,
-                expiresAt: pairing.expiresAt
-            } : null,
-            getSessionTopic: () => session ? session.sessionTopic : (pending ? pending.sessionTopic : null),
+            getPairingInfo: () =>
+                pairingMaterial && pairing
+                    ? {
+                          pairingTopic: pairingMaterial.pairingTopic,
+                          pairingCode: pairing.pairingCode,
+                          expiresAt: pairing.expiresAt
+                      }
+                    : null,
+            getSessionTopic: () => (session ? session.sessionTopic : pending ? pending.sessionTopic : null),
             isPairingExpired,
             rotatePairing,
             handleMessage,
@@ -1548,7 +1540,11 @@
                         return { event: 'mismatch', rejectPacket };
                     }
                     if (msg.identityPubSpki) {
-                        const validSig = await verifyIdentityProof(msg.identityPubSpki, session.transcriptHash, msg.identitySig);
+                        const validSig = await verifyIdentityProof(
+                            msg.identityPubSpki,
+                            session.transcriptHash,
+                            msg.identitySig
+                        );
                         if (!validSig) {
                             const rejectPacket = await encryptSession({
                                 v: PROTOCOL_VERSION,
@@ -1669,7 +1665,7 @@
             getGuestId: () => guestId,
             getPhase: () => phase,
             getPairingTopic: () => pairingMaterial.pairingTopic,
-            getSessionTopic: () => session ? session.sessionTopic : null,
+            getSessionTopic: () => (session ? session.sessionTopic : null),
             startHandshake,
             handleMessage,
             confirmSasMatch,
@@ -1719,13 +1715,9 @@
             throw new Error('Expected lwt_register message');
         }
         const rawKey = base64UrlDecode(validated.lwtKeyB64);
-        const lwtAesKey = await getCrypto().subtle.importKey(
-            'raw',
-            rawKey,
-            { name: 'AES-GCM', length: 256 },
-            false,
-            ['decrypt']
-        );
+        const lwtAesKey = await getCrypto().subtle.importKey('raw', rawKey, { name: 'AES-GCM', length: 256 }, false, [
+            'decrypt'
+        ]);
         rawKey.fill(0);
 
         let guard = createReplayGuard({

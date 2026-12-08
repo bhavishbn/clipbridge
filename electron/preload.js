@@ -33,54 +33,57 @@ function normalizeClipboardPayload(payload) {
     return null;
 }
 
-contextBridge.exposeInMainWorld('clipbridgeDesktop', Object.freeze({
-    isDesktop: true,
-    hostedWebUrl: HOSTED_WEB_URL,
-    onClipboardChanged(callback) {
-        if (typeof callback !== 'function') {
-            return () => {};
-        }
-        const listener = (_event, payload) => {
-            const normalized = normalizeClipboardPayload(payload);
-            if (normalized) {
-                callback(normalized);
+contextBridge.exposeInMainWorld(
+    'clipbridgeDesktop',
+    Object.freeze({
+        isDesktop: true,
+        hostedWebUrl: HOSTED_WEB_URL,
+        onClipboardChanged(callback) {
+            if (typeof callback !== 'function') {
+                return () => {};
             }
-        };
-        ipcRenderer.on(CLIPBOARD_CHANNEL, listener);
-        return () => {
-            ipcRenderer.removeListener(CLIPBOARD_CHANNEL, listener);
-        };
-    },
-    onDesktopAction(callback) {
-        if (typeof callback !== 'function') {
-            return () => {};
-        }
-        const listener = (_event, action) => {
-            if (typeof action === 'string' && ALLOWED_ACTIONS.has(action)) {
-                callback(action);
+            const listener = (_event, payload) => {
+                const normalized = normalizeClipboardPayload(payload);
+                if (normalized) {
+                    callback(normalized);
+                }
+            };
+            ipcRenderer.on(CLIPBOARD_CHANNEL, listener);
+            return () => {
+                ipcRenderer.removeListener(CLIPBOARD_CHANNEL, listener);
+            };
+        },
+        onDesktopAction(callback) {
+            if (typeof callback !== 'function') {
+                return () => {};
             }
-        };
-        ipcRenderer.on(DESKTOP_ACTION_CHANNEL, listener);
-        return () => {
-            ipcRenderer.removeListener(DESKTOP_ACTION_CHANNEL, listener);
-        };
-    },
-    readClipboard() {
-        return ipcRenderer.invoke('clipboard:read');
-    },
-    writeClipboardText(text) {
-        return ipcRenderer.invoke('clipboard:write-text', text);
-    },
-    writeClipboardImage(dataUrl) {
-        return ipcRenderer.invoke('clipboard:write-image', dataUrl);
-    },
-    getDesktopSettings() {
-        return ipcRenderer.invoke('desktop:get-settings');
-    },
-    setAutoLaunch(enabled) {
-        return ipcRenderer.invoke('desktop:set-auto-launch', Boolean(enabled));
-    },
-    setPausedState(paused) {
-        return ipcRenderer.invoke('desktop:set-paused', Boolean(paused));
-    }
-}));
+            const listener = (_event, action) => {
+                if (typeof action === 'string' && ALLOWED_ACTIONS.has(action)) {
+                    callback(action);
+                }
+            };
+            ipcRenderer.on(DESKTOP_ACTION_CHANNEL, listener);
+            return () => {
+                ipcRenderer.removeListener(DESKTOP_ACTION_CHANNEL, listener);
+            };
+        },
+        readClipboard() {
+            return ipcRenderer.invoke('clipboard:read');
+        },
+        writeClipboardText(text) {
+            return ipcRenderer.invoke('clipboard:write-text', text);
+        },
+        writeClipboardImage(dataUrl) {
+            return ipcRenderer.invoke('clipboard:write-image', dataUrl);
+        },
+        getDesktopSettings() {
+            return ipcRenderer.invoke('desktop:get-settings');
+        },
+        setAutoLaunch(enabled) {
+            return ipcRenderer.invoke('desktop:set-auto-launch', Boolean(enabled));
+        },
+        setPausedState(paused) {
+            return ipcRenderer.invoke('desktop:set-paused', Boolean(paused));
+        }
+    })
+);

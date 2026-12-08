@@ -1,0 +1,11 @@
+vendor/
+node_modules/
+electron/node_modules/
+electron/dist/
+_site/
+screenshots/
+test-results/
+playwright-report/
+*.min.js
+package-lock.json
+electron/package-lock.json

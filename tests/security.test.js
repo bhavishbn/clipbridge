@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const sec = require('../security.js');
 
 async function performHandshake(host, guest, opts = {}) {
-    const hello = opts.hello || await guest.startHandshake();
+    const hello = opts.hello || (await guest.startHandshake());
     const challengeRes = await host.handleMessage(hello.topic, hello.envelopeJson);
     assert.equal(challengeRes.event, 'challenge_sent');
 
@@ -15,10 +15,7 @@ async function performHandshake(host, guest, opts = {}) {
     );
     assert.equal(revealRes.event, 'awaiting_confirm');
 
-    const hostAwait = await host.handleMessage(
-        revealRes.revealPacket.topic,
-        revealRes.revealPacket.envelopeJson
-    );
+    const hostAwait = await host.handleMessage(revealRes.revealPacket.topic, revealRes.revealPacket.envelopeJson);
     assert.equal(hostAwait.event, 'awaiting_confirm');
     assert.equal(hostAwait.sasCode, revealRes.sasCode);
 
@@ -149,19 +146,14 @@ test('MITM key substitution produces divergent SAS codes and prevents pairing', 
     });
 
     const guestAwait = await guest.handleMessage(pairingMat.pairingTopic, forgedChallenge.envelopeJson);
-    const hostAwait = await host.handleMessage(
-        guestAwait.revealPacket.topic,
-        guestAwait.revealPacket.envelopeJson
-    );
+    const hostAwait = await host.handleMessage(guestAwait.revealPacket.topic, guestAwait.revealPacket.envelopeJson);
 
     // Because SAS derives from both ephemeral keys + ECDH shared bits, MITM breaks SAS equality!
     assert.notEqual(guestAwait.sasCode, hostAwait.sasCode);
 
     // Even if users blindly clicked confirm, session keys differ so pair_confirm cannot decrypt!
     const gConf = await guest.confirmSasMatch();
-    await assert.rejects(
-        () => host.handleMessage(gConf.confirmPacket.topic, gConf.confirmPacket.envelopeJson)
-    );
+    await assert.rejects(() => host.handleMessage(gConf.confirmPacket.topic, gConf.confirmPacket.envelopeJson));
 });
 
 test('commit-then-reveal rejects key grinding / key swap after seeing host key', async () => {
@@ -313,26 +305,45 @@ test('replay, reflection, tampered AAD, and invalid seq poisoning are rejected',
 });
 
 test('strict schema validator blocks XSS types, SVG images, MIME mismatches, oversized images, and prototype pollution', () => {
-    assert.throws(() => sec.validateInnerMessage({ v: 1, type: '<img src=x onerror=alert(1)>', payload: 'hi' }), /Disallowed/);
-    assert.throws(() => sec.validateInnerMessage({
-        v: 1,
-        type: 'image',
-        mimeType: 'image/svg+xml',
-        payload: 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+'
-    }), /Unsupported image MIME/);
-    assert.throws(() => sec.validateInnerMessage({
-        v: 1,
-        type: 'image',
-        mimeType: 'image/png',
-        payload: 'data:image/jpeg;base64,AAAA'
-    }), /not a valid base64 data URL matching/);
-    assert.throws(() => sec.validateInnerMessage({
-        v: 1,
-        type: 'image',
-        mimeType: 'image/png',
-        payload: 'data:image/png;base64,' + 'A'.repeat(sec.MAX_IMAGE_DATA_URL_LENGTH + 4)
-    }), /Image is too large/);
-    assert.throws(() => sec.validateInnerMessage(JSON.parse('{"v":1,"type":"text","payload":"ok","__proto__":{"polluted":true}}')), /Forbidden object key/);
+    assert.throws(
+        () => sec.validateInnerMessage({ v: 1, type: '<img src=x onerror=alert(1)>', payload: 'hi' }),
+        /Disallowed/
+    );
+    assert.throws(
+        () =>
+            sec.validateInnerMessage({
+                v: 1,
+                type: 'image',
+                mimeType: 'image/svg+xml',
+                payload: 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+'
+            }),
+        /Unsupported image MIME/
+    );
+    assert.throws(
+        () =>
+            sec.validateInnerMessage({
+                v: 1,
+                type: 'image',
+                mimeType: 'image/png',
+                payload: 'data:image/jpeg;base64,AAAA'
+            }),
+        /not a valid base64 data URL matching/
+    );
+    assert.throws(
+        () =>
+            sec.validateInnerMessage({
+                v: 1,
+                type: 'image',
+                mimeType: 'image/png',
+                payload: 'data:image/png;base64,' + 'A'.repeat(sec.MAX_IMAGE_DATA_URL_LENGTH + 4)
+            }),
+        /Image is too large/
+    );
+    assert.throws(
+        () =>
+            sec.validateInnerMessage(JSON.parse('{"v":1,"type":"text","payload":"ok","__proto__":{"polluted":true}}')),
+        /Forbidden object key/
+    );
 
     // Valid PNG passes
     const ok = sec.validateInnerMessage({
@@ -408,16 +419,20 @@ test('chunked file transfer schemas sanitize filenames, enforce 10MB cap, and ve
     });
     assert.equal(start.fileName, 'passwd');
 
-    assert.throws(() => sec.validateInnerMessage({
-        v: sec.PROTOCOL_VERSION,
-        type: 'file_start',
-        transferId: sec.generateRandomId(16),
-        fileName: 'huge.bin',
-        mimeType: 'application/octet-stream',
-        totalBytes: sec.MAX_FILE_SIZE_BYTES + 1,
-        totalChunks: sec.MAX_FILE_CHUNKS + 1,
-        sha256Hex: 'a'.repeat(64)
-    }), /exceeds maximum size/);
+    assert.throws(
+        () =>
+            sec.validateInnerMessage({
+                v: sec.PROTOCOL_VERSION,
+                type: 'file_start',
+                transferId: sec.generateRandomId(16),
+                fileName: 'huge.bin',
+                mimeType: 'application/octet-stream',
+                totalBytes: sec.MAX_FILE_SIZE_BYTES + 1,
+                totalChunks: sec.MAX_FILE_CHUNKS + 1,
+                sha256Hex: 'a'.repeat(64)
+            }),
+        /exceeds maximum size/
+    );
 
     const raw = new Uint8Array(200000);
     for (let i = 0; i < raw.length; i++) raw[i] = i & 255;
@@ -431,11 +446,15 @@ test('chunked file transfer schemas sanitize filenames, enforce 10MB cap, and ve
     });
     assert.deepEqual(assembled, raw);
 
-    await assert.rejects(() => sec.assembleAndVerifyFile({
-        expectedBytes: raw.length,
-        expectedSha256Hex: '0'.repeat(64),
-        chunks: [c1, c2]
-    }), /SHA-256/);
+    await assert.rejects(
+        () =>
+            sec.assembleAndVerifyFile({
+                expectedBytes: raw.length,
+                expectedSha256Hex: '0'.repeat(64),
+                chunks: [c1, c2]
+            }),
+        /SHA-256/
+    );
 });
 
 test('ECDSA device identity proofs verify inside handshake and reject tampered signatures', async () => {
@@ -443,7 +462,11 @@ test('ECDSA device identity proofs verify inside handshake and reject tampered s
     const idGuest = await sec.generateIdentityKeyPair();
     const host = sec.createHostController({ deviceLabel: 'Host', identityKeyPair: idHost });
     const init = await host.rotatePairing('init');
-    const guest = await sec.createGuestController({ pairingInput: init.pairingCode, deviceLabel: 'Guest', identityKeyPair: idGuest });
+    const guest = await sec.createGuestController({
+        pairingInput: init.pairingCode,
+        deviceLabel: 'Guest',
+        identityKeyPair: idGuest
+    });
 
     const hello = await guest.startHandshake();
     const chal = await host.handleMessage(hello.topic, hello.envelopeJson);
@@ -463,7 +486,14 @@ test('ECDSA device identity proofs verify inside handshake and reject tampered s
 test('encrypted history persistence encrypts with PBKDF2 + AES-GCM and rejects wrong passphrases', async () => {
     const items = [
         { type: 'text', data: 'secret-note', direction: 'sent', pinned: true, timestamp: new Date() },
-        { type: 'image', data: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png', direction: 'received', pinned: false, timestamp: new Date() }
+        {
+            type: 'image',
+            data: 'data:image/png;base64,iVBORw0KGgo=',
+            mimeType: 'image/png',
+            direction: 'received',
+            pinned: false,
+            timestamp: new Date()
+        }
     ];
     const cipher = await sec.encryptHistoryWithPassphrase(items, 'correct-horse');
     assert.equal(cipher.includes('secret-note'), false);
@@ -488,7 +518,11 @@ test('revoked device cannot send on retired session, reuse retired pairing code,
     const idGuest = await sec.generateIdentityKeyPair();
     const host = sec.createHostController({ deviceLabel: 'Host', identityKeyPair: idHost });
     const init1 = await host.rotatePairing('init');
-    const guest = await sec.createGuestController({ pairingInput: init1.pairingCode, deviceLabel: 'TrustedGuest', identityKeyPair: idGuest });
+    const guest = await sec.createGuestController({
+        pairingInput: init1.pairingCode,
+        deviceLabel: 'TrustedGuest',
+        identityKeyPair: idGuest
+    });
 
     const { sessionTopic: oldSessionTopic } = await performHandshake(host, guest);
 
@@ -508,7 +542,11 @@ test('revoked device cannot send on retired session, reuse retired pairing code,
     assert.equal(hostAfterRevoke.event, 'unknown_topic');
 
     // 2. Revoked peer attempts to re-initiate pairing using the retired pairing code
-    const staleGuest = await sec.createGuestController({ pairingInput: init1.pairingCode, deviceLabel: 'StaleGuest', identityKeyPair: idGuest });
+    const staleGuest = await sec.createGuestController({
+        pairingInput: init1.pairingCode,
+        deviceLabel: 'StaleGuest',
+        identityKeyPair: idGuest
+    });
     const staleHello = await staleGuest.startHandshake();
     assert.equal((await host.handleMessage(staleHello.topic, staleHello.envelopeJson)).event, 'unknown_topic');
 
@@ -519,7 +557,11 @@ test('revoked device cannot send on retired session, reuse retired pairing code,
 
     // 4. Even in a brand-new session, replaying an ECDSA signature signed for session 1 cannot pass session 2 verification
     const init2 = host.getPairingInfo();
-    const freshGuest = await sec.createGuestController({ pairingInput: init2.pairingCode, deviceLabel: 'Guest2', identityKeyPair: idGuest });
+    const freshGuest = await sec.createGuestController({
+        pairingInput: init2.pairingCode,
+        deviceLabel: 'Guest2',
+        identityKeyPair: idGuest
+    });
     const h2 = await freshGuest.startHandshake();
     const c2 = await host.handleMessage(h2.topic, h2.envelopeJson);
     const r2 = await freshGuest.handleMessage(c2.challengePacket.topic, c2.challengePacket.envelopeJson);
@@ -537,7 +579,11 @@ test('replayed reconnect packets (lwt_register, heartbeat, lwt_offline, and pair
     const idGuest = await sec.generateIdentityKeyPair();
     const host = sec.createHostController({ deviceLabel: 'Host', identityKeyPair: idHost });
     const init = await host.rotatePairing('init');
-    const guest = await sec.createGuestController({ pairingInput: init.pairingCode, deviceLabel: 'Guest', identityKeyPair: idGuest });
+    const guest = await sec.createGuestController({
+        pairingInput: init.pairingCode,
+        deviceLabel: 'Guest',
+        identityKeyPair: idGuest
+    });
 
     const hello = await guest.startHandshake();
     const chal = await host.handleMessage(hello.topic, hello.envelopeJson);
@@ -588,5 +634,8 @@ test('replayed reconnect packets (lwt_register, heartbeat, lwt_offline, and pair
     // Replaying captured pre-drop reconnect frames (lwt_register seq=2, heartbeat seq=3, or pair_confirm seq=1) must fail!
     await assert.rejects(() => host.handleMessage(lwtReg1.topic, lwtReg1.envelopeJson), /replay/);
     await assert.rejects(() => host.handleMessage(hb1.topic, hb1.envelopeJson), /replay/);
-    await assert.rejects(() => host.handleMessage(gConf.confirmPacket.topic, gConf.confirmPacket.envelopeJson), /replay/);
+    await assert.rejects(
+        () => host.handleMessage(gConf.confirmPacket.topic, gConf.confirmPacket.envelopeJson),
+        /replay/
+    );
 });

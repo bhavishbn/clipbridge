@@ -19,6 +19,7 @@ No more typing out long URLs, codes, or addresses manually. Just copy on one dev
 ### Step 1: Start the Server
 
 Using ngrok (recommended - works from anywhere):
+
 ```powershell
 .\start-with-ngrok.ps1
 ```
@@ -35,12 +36,14 @@ This opens two windows and gives you an HTTPS URL like `https://xxxx.ngrok-free.
 ### Step 3: Connect Your Phone
 
 **Scan QR Code (Easiest):**
+
 1. Open your phone's camera or QR scanner
 2. Point at the QR code on your laptop screen
 3. Tap the link that appears
 4. Phone opens Clipbridge and auto-connects
 
 **Or Enter Device ID Manually:**
+
 1. On your phone, open the same URL
 2. Enter the 5-character Device ID from your laptop
 3. Click "Connect"
@@ -48,6 +51,7 @@ This opens two windows and gives you an HTTPS URL like `https://xxxx.ngrok-free.
 ### Step 4: Start Syncing
 
 Once connected:
+
 - Both devices show "Partner Connected" status
 - **Copy any text** on either device
 - It **automatically syncs** to the other device
@@ -56,6 +60,7 @@ Once connected:
 ### Step 5: Manual Sync (Optional)
 
 If auto-sync doesn't work:
+
 1. Copy text on your device
 2. Click "Push Current Clipboard" button
 3. Text is sent to your partner
@@ -78,15 +83,18 @@ Click "Disconnect" button to stop syncing and return to waiting for new connecti
 ## Troubleshooting
 
 **Phone can't reach the page?**
+
 - Use ngrok to bypass local network issues
 - Ensure both devices have internet connection
 
 **Clipboard sync not working?**
+
 - Ensure you're using HTTPS (required by browsers)
 - Allow clipboard permissions in browser
 - Verify both devices show "Partner Connected"
 
 **Connection drops?**
+
 - App auto-reconnects - wait a few seconds
 - Refresh page if issues persist
 

@@ -13,7 +13,10 @@ function read(relPath) {
 
 test('no Math.random or innerHTML in application scripts', () => {
     const srcFiles = fs.existsSync(path.join(ROOT_DIR, 'src'))
-        ? fs.readdirSync(path.join(ROOT_DIR, 'src')).filter((f) => f.endsWith('.js')).map((f) => path.join('src', f))
+        ? fs
+              .readdirSync(path.join(ROOT_DIR, 'src'))
+              .filter((f) => f.endsWith('.js'))
+              .map((f) => path.join('src', f))
         : [];
     for (const file of ['app.js', 'security.js', ...srcFiles]) {
         const src = read(file);
@@ -58,7 +61,9 @@ test('start-server.ps1 uses public allowlist and forbids wildcard CORS', () => {
 test('Electron and GitHub Pages deploy configs include security.js, preload.js, and vendor/', () => {
     const pkg = JSON.parse(read('electron/package.json'));
     const hasPreload = pkg.build.files.includes('preload.js');
-    const rootMapping = pkg.build.files.find((entry) => typeof entry === 'object' && entry && Array.isArray(entry.filter));
+    const rootMapping = pkg.build.files.find(
+        (entry) => typeof entry === 'object' && entry && Array.isArray(entry.filter)
+    );
     assert.ok(hasPreload, 'electron/package.json must bundle preload.js');
     assert.ok(rootMapping, 'electron/package.json must bundle root web files via from/to mapping');
     assert.ok(rootMapping.filter.includes('security.js'));
@@ -98,7 +103,9 @@ test('Phase 3 PWA manifest, real PNG icons, service worker, and jsQR fallback ar
 
     const icon192 = manifest.icons.find((i) => i.sizes === '192x192' && i.type === 'image/png');
     const icon512 = manifest.icons.find((i) => i.sizes === '512x512' && i.type === 'image/png' && i.purpose === 'any');
-    const iconMask = manifest.icons.find((i) => i.sizes === '512x512' && i.type === 'image/png' && i.purpose === 'maskable');
+    const iconMask = manifest.icons.find(
+        (i) => i.sizes === '512x512' && i.type === 'image/png' && i.purpose === 'maskable'
+    );
     assert.ok(icon192 && icon512 && iconMask, 'manifest must list real 192, 512, and maskable PNG icons');
 
     for (const iconPath of [icon192.src, icon512.src, iconMask.src]) {
@@ -126,7 +133,7 @@ test('Phase 4 Electron desktop features and custom wss broker CSP are wired', ()
     assert.ok(preloadJs.includes('setAutoLaunch'));
 
     const html = read('index.html');
-    assert.ok(html.includes('connect-src \'self\' wss: ws://localhost:* ws://127.0.0.1:*'));
+    assert.ok(html.includes("connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*"));
     assert.ok(html.includes('id="filePickerInput"'));
     assert.ok(html.includes('id="brokerUrlInput"'));
     assert.ok(html.includes('id="persistHistoryToggle"'));
@@ -139,18 +146,60 @@ test('Phase 5 UI/UX supports light/dark themes, reduced motion, a11y landmarks/A
 
     assert.ok(html.includes('href="#mainContent"'), 'Skip link must target main content');
     assert.ok(html.includes('id="themeToggleBtn"'), 'Theme toggle button must exist');
-    assert.ok(html.includes('id="toastRegion"') && html.includes('aria-live="polite"'), 'Toast ARIA live region must exist');
-    assert.ok(html.includes('id="statusIndicator"') && html.includes('role="status"'), 'Status indicator must expose role="status"');
-    assert.ok(html.includes('role="dialog"') && html.includes('aria-modal="true"'), 'Download modal must be an accessible dialog');
-    assert.ok(html.includes('id="connectError"') && html.includes('role="alert"'), 'Connect error region must expose role="alert"');
+    assert.ok(
+        html.includes('id="toastRegion"') && html.includes('aria-live="polite"'),
+        'Toast ARIA live region must exist'
+    );
+    assert.ok(
+        html.includes('id="statusIndicator"') && html.includes('role="status"'),
+        'Status indicator must expose role="status"'
+    );
+    assert.ok(
+        html.includes('role="dialog"') && html.includes('aria-modal="true"'),
+        'Download modal must be an accessible dialog'
+    );
+    assert.ok(
+        html.includes('id="connectError"') && html.includes('role="alert"'),
+        'Connect error region must expose role="alert"'
+    );
     assert.equal(html.includes('background-blobs'), false, 'Decorative floating blobs must be removed');
 
     const emojiRegex = /[\u{1F300}-\u{1FAFF}]/u;
     assert.equal(emojiRegex.test(html), false, 'index.html must use SVGs instead of emoji icons');
     assert.equal(emojiRegex.test(appJs), false, 'app.js must use SVGs instead of emoji icons');
 
-    assert.ok(css.includes('[data-theme="dark"]') && css.includes('[data-theme="light"]'), 'Dark and light theme tokens must exist');
+    assert.ok(
+        /\[data-theme=['"]dark['"]\]/.test(css) && /\[data-theme=['"]light['"]\]/.test(css),
+        'Dark and light theme tokens must exist'
+    );
     assert.ok(css.includes(':focus-visible'), 'Visible keyboard focus styles must exist');
     assert.ok(css.includes('prefers-reduced-motion: reduce'), 'Reduced motion media query must exist');
-    assert.ok(css.includes('.empty-state') && css.includes('.inline-error'), 'Empty and inline error state styles must exist');
+    assert.ok(
+        css.includes('.empty-state') && css.includes('.inline-error'),
+        'Empty and inline error state styles must exist'
+    );
+});
+
+test('Phase 6 module split files are included in index.html, SW, server allowlists, Electron, and deploy workflow', () => {
+    const html = read('index.html');
+    const sw = read('sw.js');
+    const serverJs = read('server.js');
+    const ps1 = read('start-server.ps1');
+    const electronPkg = JSON.parse(read('electron/package.json'));
+    const deployYml = read('.github/workflows/deploy.yml');
+    const modules = ['crypto.js', 'network.js', 'clipboard.js', 'scanner.js', 'ui.js'];
+
+    for (const mod of modules) {
+        assert.ok(fs.existsSync(path.join(ROOT_DIR, 'src', mod)), `Missing src/${mod}`);
+        assert.ok(html.includes(`src/${mod}`), `index.html missing src/${mod}`);
+        assert.ok(sw.includes(`./src/${mod}`), `sw.js missing ./src/${mod}`);
+        assert.ok(serverJs.includes(`/src/${mod}`), `server.js missing /src/${mod}`);
+        assert.ok(ps1.includes(`/src/${mod}`), `start-server.ps1 missing /src/${mod}`);
+    }
+    const rootMapping = electronPkg.build.files.find(
+        (entry) => typeof entry === 'object' && entry && Array.isArray(entry.filter)
+    );
+    assert.ok(rootMapping.filter.includes('src/**'), 'electron/package.json must include src/**');
+    assert.ok(deployYml.includes('src/*.js'), 'deploy.yml must copy src/*.js');
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, 'LICENSE')), 'MIT LICENSE file must exist');
 });

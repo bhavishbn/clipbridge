@@ -1,5 +1,5 @@
 :root,
-:root[data-theme="dark"] {
+:root[data-theme='dark'] {
     color-scheme: dark;
     --bg-page: #0b0f19;
     --bg-panel: #111827;
@@ -48,7 +48,7 @@
     --shadow-float: 0 12px 28px -8px rgba(0, 0, 0, 0.55);
 }
 
-:root[data-theme="light"] {
+:root[data-theme='light'] {
     color-scheme: light;
     --bg-page: #f3f5f9;
     --bg-panel: #ffffff;
@@ -120,7 +120,9 @@ body {
     padding: 24px 16px;
     overflow-x: hidden;
     line-height: 1.5;
-    transition: background-color 180ms var(--ease-standard), color 180ms var(--ease-standard);
+    transition:
+        background-color 180ms var(--ease-standard),
+        color 180ms var(--ease-standard);
 }
 
 .sr-only {
@@ -171,7 +173,9 @@ body {
     display: flex;
     flex-direction: column;
     gap: 24px;
-    transition: background-color 180ms var(--ease-standard), border-color 180ms var(--ease-standard);
+    transition:
+        background-color 180ms var(--ease-standard),
+        border-color 180ms var(--ease-standard);
 }
 
 .glass-panel:focus {
@@ -382,7 +386,10 @@ body {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background-color 140ms var(--ease-standard), color 140ms var(--ease-standard), border-color 140ms var(--ease-standard);
+    transition:
+        background-color 140ms var(--ease-standard),
+        color 140ms var(--ease-standard),
+        border-color 140ms var(--ease-standard);
 }
 
 .icon-btn:hover {
@@ -532,10 +539,10 @@ body {
 }
 
 /* Inputs & Buttons */
-input[type="text"],
-input[type="url"],
-input[type="search"],
-input[type="password"],
+input[type='text'],
+input[type='url'],
+input[type='search'],
+input[type='password'],
 textarea {
     width: 100%;
     background: var(--bg-sunken);
@@ -545,7 +552,9 @@ textarea {
     color: var(--text-main);
     font-family: var(--font-family);
     font-size: 0.92rem;
-    transition: border-color 140ms var(--ease-standard), background-color 140ms var(--ease-standard);
+    transition:
+        border-color 140ms var(--ease-standard),
+        background-color 140ms var(--ease-standard);
 }
 
 input::placeholder,
@@ -571,7 +580,11 @@ button {
     justify-content: center;
     gap: 8px;
     line-height: 1.25;
-    transition: background-color 140ms var(--ease-standard), color 140ms var(--ease-standard), border-color 140ms var(--ease-standard), transform 120ms var(--ease-standard);
+    transition:
+        background-color 140ms var(--ease-standard),
+        color 140ms var(--ease-standard),
+        border-color 140ms var(--ease-standard),
+        transform 120ms var(--ease-standard);
 }
 
 button:active:not(:disabled) {
@@ -761,7 +774,7 @@ button:disabled {
     font-size: 0.88rem;
 }
 
-.toggle-label input[type="checkbox"] {
+.toggle-label input[type='checkbox'] {
     width: 16px;
     height: 16px;
     accent-color: var(--primary);
@@ -849,7 +862,9 @@ button:disabled {
     align-items: flex-start;
     gap: 16px;
     animation: slideIn 180ms var(--ease-standard);
-    transition: border-color 140ms var(--ease-standard), background-color 140ms var(--ease-standard);
+    transition:
+        border-color 140ms var(--ease-standard),
+        background-color 140ms var(--ease-standard);
 }
 
 .history-item:hover {

@@ -84,13 +84,14 @@
             if (!raw) return [];
             const parsed = JSON.parse(raw);
             if (!Array.isArray(parsed)) return [];
-            return parsed.filter((d) => (
-                d &&
-                typeof d === 'object' &&
-                typeof d.fingerprint === 'string' &&
-                typeof d.publicSpki === 'string' &&
-                typeof d.label === 'string'
-            ));
+            return parsed.filter(
+                (d) =>
+                    d &&
+                    typeof d === 'object' &&
+                    typeof d.fingerprint === 'string' &&
+                    typeof d.publicSpki === 'string' &&
+                    typeof d.label === 'string'
+            );
         } catch (_err) {
             return [];
         }

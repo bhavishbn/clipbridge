@@ -14,9 +14,7 @@
         { tag: 'rect', attrs: { x: '9', y: '9', width: '13', height: '13', rx: '2', ry: '2' } },
         { tag: 'path', attrs: { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' } }
     ];
-    const CHECK_ICON_PATHS = [
-        { tag: 'polyline', attrs: { points: '20 6 9 17 4 12' } }
-    ];
+    const CHECK_ICON_PATHS = [{ tag: 'polyline', attrs: { points: '20 6 9 17 4 12' } }];
     const DOWNLOAD_ICON_PATHS = [
         { tag: 'path', attrs: { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' } },
         { tag: 'polyline', attrs: { points: '7 10 12 15 17 10' } },
@@ -24,7 +22,12 @@
     ];
     const PIN_ICON_PATHS = [
         { tag: 'line', attrs: { x1: '12', y1: '17', x2: '12', y2: '22' } },
-        { tag: 'path', attrs: { d: 'M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z' } }
+        {
+            tag: 'path',
+            attrs: {
+                d: 'M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z'
+            }
+        }
     ];
     const TRASH_ICON_PATHS = [
         { tag: 'polyline', attrs: { points: '3 6 5 6 21 6' } },
@@ -42,7 +45,12 @@
     ];
     const INBOX_ICON_PATHS = [
         { tag: 'polyline', attrs: { points: '22 12 16 12 14 15 10 15 8 12 2 12' } },
-        { tag: 'path', attrs: { d: 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z' } }
+        {
+            tag: 'path',
+            attrs: {
+                d: 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z'
+            }
+        }
     ];
     const INFO_ICON_PATHS = [
         { tag: 'circle', attrs: { cx: '12', cy: '12', r: '10' } },
@@ -171,13 +179,25 @@
     function inferStatusKind(message, connectedState, explicitKind) {
         if (explicitKind) return explicitKind;
         const lower = String(message || '').toLowerCase();
-        if (lower.includes('error') || lower.includes('failed') || lower.includes('lost') || (!connectedState && lower.includes('offline'))) {
+        if (
+            lower.includes('error') ||
+            lower.includes('failed') ||
+            lower.includes('lost') ||
+            (!connectedState && lower.includes('offline'))
+        ) {
             return 'error';
         }
         if (lower.includes('paused') || lower.includes('disconnected')) {
             return 'paused';
         }
-        if (!connectedState || lower.includes('initializing') || lower.includes('connecting') || lower.includes('reconnecting') || lower.includes('starting') || lower.includes('checking')) {
+        if (
+            !connectedState ||
+            lower.includes('initializing') ||
+            lower.includes('connecting') ||
+            lower.includes('reconnecting') ||
+            lower.includes('starting') ||
+            lower.includes('checking')
+        ) {
             return 'connecting';
         }
         return 'connected';
@@ -248,11 +268,12 @@
         notification.className = `notification notification--${kind}`;
         notification.setAttribute('role', kind === 'error' ? 'alert' : 'status');
 
-        const iconPaths = kind === 'error'
-            ? ALERT_CIRCLE_ICON_PATHS
-            : kind === 'warning'
+        const iconPaths =
+            kind === 'error'
                 ? ALERT_CIRCLE_ICON_PATHS
-                : kind === 'success'
+                : kind === 'warning'
+                  ? ALERT_CIRCLE_ICON_PATHS
+                  : kind === 'success'
                     ? CHECK_CIRCLE_ICON_PATHS
                     : INFO_ICON_PATHS;
         const icon = createSvgIcon(iconPaths, 'currentColor', 16);
@@ -283,7 +304,9 @@
 
         function getModalFocusableElements() {
             return Array.from(
-                downloadModal.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])')
+                downloadModal.querySelectorAll(
+                    'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'
+                )
             );
         }
 
@@ -445,9 +468,7 @@
 
             const title = document.createElement('p');
             title.className = 'empty-state-title';
-            title.textContent = searchQuery
-                ? 'No history items match your search'
-                : 'No clipboard history yet';
+            title.textContent = searchQuery ? 'No history items match your search' : 'No clipboard history yet';
 
             const desc = document.createElement('p');
             desc.className = 'empty-state-desc';
@@ -499,9 +520,7 @@
             } else {
                 const lines = item.data.split('\n');
                 const isLong = lines.length > 3 || item.data.length > 200;
-                const preview = isLong
-                    ? (lines.slice(0, 2).join('\n').slice(0, 200) + '...')
-                    : item.data;
+                const preview = isLong ? lines.slice(0, 2).join('\n').slice(0, 200) + '...' : item.data;
 
                 const textDiv = document.createElement('div');
                 textDiv.className = `history-text ${isLong ? 'truncated' : ''}`;

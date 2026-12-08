@@ -1,5 +1,8 @@
 node_modules/
 .cert/
 dist/
+_site/
 .gravitas/
 *.log
+test-results/
+playwright-report/

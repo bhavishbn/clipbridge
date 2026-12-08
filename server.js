@@ -78,7 +78,21 @@ function generateCertificate(rootDir = __dirname) {
     try {
         execFileSync(
             'openssl',
-            ['req', '-x509', '-newkey', 'rsa:4096', '-keyout', keyPath, '-out', certPath, '-days', '365', '-nodes', '-subj', '/CN=localhost'],
+            [
+                'req',
+                '-x509',
+                '-newkey',
+                'rsa:4096',
+                '-keyout',
+                keyPath,
+                '-out',
+                certPath,
+                '-days',
+                '365',
+                '-nodes',
+                '-subj',
+                '/CN=localhost'
+            ],
             { stdio: 'inherit' }
         );
     } catch (_err) {
@@ -99,7 +113,7 @@ function createRequestHandler(rootDir = __dirname) {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
             res.writeHead(405, {
                 'Content-Type': 'text/plain; charset=utf-8',
-                'Allow': 'GET, HEAD'
+                Allow: 'GET, HEAD'
             });
             res.end('Method Not Allowed');
             return;
@@ -117,7 +131,12 @@ function createRequestHandler(rootDir = __dirname) {
             return;
         }
 
-        if (rawPathname.includes('..') || rawPathname.includes('\\') || /%2e/i.test(rawPathname) || /%5c/i.test(rawPathname)) {
+        if (
+            rawPathname.includes('..') ||
+            rawPathname.includes('\\') ||
+            /%2e/i.test(rawPathname) ||
+            /%5c/i.test(rawPathname)
+        ) {
             res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end('<h1>404 - File Not Found</h1>');
             return;

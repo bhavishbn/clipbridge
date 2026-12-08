@@ -1,60 +1,60 @@
 name: Deploy to GitHub Pages
 
 on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
+    push:
+        branches: [main]
+    workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+    contents: read
+    pages: write
+    id-token: write
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+    group: 'pages'
+    cancel-in-progress: false
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
 
-      - name: Run Phase 1 security tests
-        run: node --test tests/*.test.js
+            - name: Run Phase 1 security tests
+              run: node --test tests/*.test.js
 
-  deploy:
-    needs: test
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+    deploy:
+        needs: test
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
 
-      - name: Stage public web files only
-        run: |
-          mkdir -p _site/assets _site/vendor _site/src
-          cp index.html styles.css app.js security.js sw.js manifest.json _site/
-          cp src/*.js _site/src/
-          cp assets/icon.svg assets/icon-192.png assets/icon-512.png assets/icon-maskable-512.png _site/assets/
-          cp vendor/mqtt.min.js vendor/qrcode.min.js vendor/jsQR.js _site/vendor/
+            - name: Stage public web files only
+              run: |
+                  mkdir -p _site/assets _site/vendor _site/src
+                  cp index.html styles.css app.js security.js sw.js manifest.json _site/
+                  cp src/*.js _site/src/
+                  cp assets/icon.svg assets/icon-192.png assets/icon-512.png assets/icon-maskable-512.png _site/assets/
+                  cp vendor/mqtt.min.js vendor/qrcode.min.js vendor/jsQR.js _site/vendor/
 
-      - name: Setup Pages
-        uses: actions/configure-pages@v4
+            - name: Setup Pages
+              uses: actions/configure-pages@v4
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: '_site'
+            - name: Upload artifact
+              uses: actions/upload-pages-artifact@v3
+              with:
+                  path: '_site'
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+            - name: Deploy to GitHub Pages
+              id: deployment
+              uses: actions/deploy-pages@v4

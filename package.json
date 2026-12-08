@@ -1,0 +1,30 @@
+{
+    "name": "clipbridge",
+    "version": "1.0.0",
+    "private": true,
+    "description": "End-to-end encrypted P2P clipboard sync across web, PWA, and desktop",
+    "scripts": {
+        "start": "node server.js",
+        "test": "node --test tests/*.test.js",
+        "test:e2e": "playwright test",
+        "test:verify:browser": "node tests/e2e/verify-browser.mjs",
+        "test:verify:phase4": "node tests/e2e/verify-phase4.mjs",
+        "test:verify:pwa": "node tests/e2e/verify-pwa.mjs",
+        "test:verify:phase5": "node tests/e2e/verify-phase5.mjs",
+        "test:verify:ps1": "node tests/e2e/verify-ps1-server.mjs",
+        "test:verify:electron": "node tests/e2e/verify-electron.mjs",
+        "test:verify:desktop-pair": "node tests/e2e/verify-desktop-pair.mjs",
+        "lint": "eslint .",
+        "format": "prettier --write .",
+        "format:check": "prettier --check ."
+    },
+    "author": "Bhavish49",
+    "license": "MIT",
+    "devDependencies": {
+        "@eslint/js": "9.39.4",
+        "@playwright/test": "1.58.2",
+        "eslint": "9.39.4",
+        "globals": "16.5.0",
+        "prettier": "3.8.1"
+    }
+}

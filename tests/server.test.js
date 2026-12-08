@@ -27,16 +27,21 @@ function withServer(fn) {
 
 function rawHttpGet(port, rawPath) {
     return new Promise((resolve, reject) => {
-        const req = http.request({
-            host: '127.0.0.1',
-            port,
-            method: 'GET',
-            path: rawPath
-        }, (res) => {
-            let body = '';
-            res.on('data', (chunk) => { body += chunk; });
-            res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
-        });
+        const req = http.request(
+            {
+                host: '127.0.0.1',
+                port,
+                method: 'GET',
+                path: rawPath
+            },
+            (res) => {
+                let body = '';
+                res.on('data', (chunk) => {
+                    body += chunk;
+                });
+                res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+            }
+        );
         req.on('error', reject);
         req.end();
     });
@@ -79,7 +84,10 @@ test('server blocks path traversal, .cert/, source files, dotfiles, and non-GET 
 
         for (const p of forbiddenPaths) {
             const res = await rawHttpGet(port, p);
-            assert.ok(res.status === 404 || res.status === 400 || res.status === 403, `Expected blocked status for ${p}, got ${res.status}`);
+            assert.ok(
+                res.status === 404 || res.status === 400 || res.status === 403,
+                `Expected blocked status for ${p}, got ${res.status}`
+            );
             assert.equal(res.headers['access-control-allow-origin'], undefined);
         }
 

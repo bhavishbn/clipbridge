@@ -105,9 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const MAX_UNPINNED_HISTORY = 50;
 
     // State
-    const desktopApi = window.clipbridgeDesktop && window.clipbridgeDesktop.isDesktop
-        ? window.clipbridgeDesktop
-        : null;
+    const desktopApi = window.clipbridgeDesktop && window.clipbridgeDesktop.isDesktop ? window.clipbridgeDesktop : null;
     const myClientId = 'cb_' + sec.generateRandomId(8);
 
     let activeBrokerUrl = netMod.getConfiguredBrokerUrl(sec);
@@ -214,7 +212,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (trusted) {
             trusted.lastSeenAt = new Date().toISOString();
             const updated = loadTrustedDevices().map((d) =>
-                d.fingerprint === trusted.fingerprint ? { ...d, lastSeenAt: trusted.lastSeenAt, label: currentPeerLabel } : d
+                d.fingerprint === trusted.fingerprint
+                    ? { ...d, lastSeenAt: trusted.lastSeenAt, label: currentPeerLabel }
+                    : d
             );
             saveTrustedDevices(updated);
             renderTrustedDevices();
@@ -246,7 +246,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (ctrl) {
                     const res = await ctrl.disconnect();
                     if (res && res.disconnectPacket && isBrokerConnected()) {
-                        try { await publishPacket(res.disconnectPacket); } catch (_e) {}
+                        try {
+                            await publishPacket(res.disconnectPacket);
+                        } catch (_e) {}
                     }
                 }
             } catch (_e) {}
@@ -295,9 +297,10 @@ document.addEventListener('DOMContentLoaded', () => {
     function openPassphrasePrompt(mode) {
         passphraseModalMode = mode;
         setInlineError(passphraseError, '');
-        passphrasePromptLabel.textContent = mode === 'unlock'
-            ? 'Enter passphrase to unlock saved encrypted history:'
-            : 'Set a passphrase to encrypt locally saved history (min 4 chars):';
+        passphrasePromptLabel.textContent =
+            mode === 'unlock'
+                ? 'Enter passphrase to unlock saved encrypted history:'
+                : 'Set a passphrase to encrypt locally saved history (min 4 chars):';
         historyPassphraseInput.value = '';
         historyPassphraseBox.classList.remove('hidden');
         historyPassphraseInput.focus();
@@ -615,11 +618,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderHostPairingUI(pairingInfo) {
         currentPairingUrl = `${getPairingBaseUrl()}#k=${pairingInfo.pairingCode}`;
-        uiMod.renderHostPairingUI(
-            { myPeerIdEl, qrcodeContainer, pairingLink },
-            pairingInfo,
-            currentPairingUrl
-        );
+        uiMod.renderHostPairingUI({ myPeerIdEl, qrcodeContainer, pairingLink }, pairingInfo, currentPairingUrl);
         updateExpiryCountdown();
     }
 
@@ -871,7 +870,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 break;
             }
             case 'remote_confirmed': {
-                if (result.peerIdentity && result.peerIdentity.fingerprint && findTrustedDevice(result.peerIdentity.fingerprint)) {
+                if (
+                    result.peerIdentity &&
+                    result.peerIdentity.fingerprint &&
+                    findTrustedDevice(result.peerIdentity.fingerprint)
+                ) {
                     verifyTrustedBadge.textContent = `Remembered trusted device (${result.peerIdentity.fingerprint})`;
                     verifyTrustedBadge.classList.remove('hidden');
                 }
@@ -891,7 +894,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             case 'pairing_expired': {
                 if (result.rejectPacket) {
-                    try { await publishPacket(result.rejectPacket); } catch (_e) {}
+                    try {
+                        await publishPacket(result.rejectPacket);
+                    } catch (_e) {}
                 }
                 if (result.rotated) {
                     if (result.rotated.oldPairingTopic) unsubscribeTopic(result.rotated.oldPairingTopic);
@@ -904,7 +909,9 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'commit_mismatch':
             case 'mismatch': {
                 if (result.rejectPacket) {
-                    try { await publishPacket(result.rejectPacket); } catch (_e) {}
+                    try {
+                        await publishPacket(result.rejectPacket);
+                    } catch (_e) {}
                 }
                 showNotification('Security verification failed! Possible tampering; rotated pairing code.');
                 if (activeRole === 'host') {
@@ -1012,8 +1019,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const settings = await desktopApi.getDesktopSettings();
             autoLaunchToggle.checked = Boolean(settings.openAtLogin);
             autoLaunchToggle.disabled = !settings.autoLaunchSupported;
-            desktopShortcutsInfo.textContent =
-                `Shortcuts: ${settings.sendShortcut} (Send Clipboard), ${settings.showShortcut} (Show Window). Closing minimizes to tray.`;
+            desktopShortcutsInfo.textContent = `Shortcuts: ${settings.sendShortcut} (Send Clipboard), ${settings.showShortcut} (Show Window). Closing minimizes to tray.`;
         } catch (_err) {}
 
         autoLaunchToggle.addEventListener('change', async () => {
@@ -1221,20 +1227,26 @@ document.addEventListener('DOMContentLoaded', () => {
     copyIdBtn.addEventListener('click', () => {
         const info = hostController.getPairingInfo();
         if (!info) return;
-        navigator.clipboard.writeText(info.pairingCode).then(() => {
-            flashCopyFeedback(copyIdBtn);
-        }).catch(() => {
-            showNotification('Clipboard write permission denied');
-        });
+        navigator.clipboard
+            .writeText(info.pairingCode)
+            .then(() => {
+                flashCopyFeedback(copyIdBtn);
+            })
+            .catch(() => {
+                showNotification('Clipboard write permission denied');
+            });
     });
 
     copyLinkBtn.addEventListener('click', () => {
         if (!currentPairingUrl) return;
-        navigator.clipboard.writeText(currentPairingUrl).then(() => {
-            showNotification('Pairing link copied');
-        }).catch(() => {
-            showNotification('Clipboard write permission denied');
-        });
+        navigator.clipboard
+            .writeText(currentPairingUrl)
+            .then(() => {
+                showNotification('Pairing link copied');
+            })
+            .catch(() => {
+                showNotification('Clipboard write permission denied');
+            });
     });
 
     confirmSasBtn.addEventListener('click', async () => {
@@ -1265,7 +1277,9 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const res = await ctrl.rejectPairing('rejected');
             if (res.rejectPacket) {
-                try { await publishPacket(res.rejectPacket); } catch (_e) {}
+                try {
+                    await publishPacket(res.rejectPacket);
+                } catch (_e) {}
             }
         } catch (_e) {}
         showNotification('Pairing rejected; code rotated');
@@ -1277,12 +1291,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     function updateStatus(message, connectedState, explicitKind = '') {
-        uiMod.updateStatus(
-            { statusText, statusDot, statusIndicator },
-            message,
-            connectedState,
-            explicitKind
-        );
+        uiMod.updateStatus({ statusText, statusDot, statusIndicator }, message, connectedState, explicitKind);
     }
 
     disconnectBtn.addEventListener('click', async () => {
@@ -1291,7 +1300,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (ctrl) {
                 const res = await ctrl.disconnect();
                 if (res && res.disconnectPacket && isBrokerConnected()) {
-                    try { await publishPacket(res.disconnectPacket); } catch (_e) {}
+                    try {
+                        await publishPacket(res.disconnectPacket);
+                    } catch (_e) {}
                 }
             }
         } catch (_e) {}
@@ -1491,7 +1502,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         lastImageVisualKey = await computeImageVisualKey(content.data);
                     }
                     addToHistory(content, 'sent');
-                    showNotification(`${content.type.charAt(0).toUpperCase() + content.type.slice(1)} encrypted and sent!`);
+                    showNotification(
+                        `${content.type.charAt(0).toUpperCase() + content.type.slice(1)} encrypted and sent!`
+                    );
                 }
             } else {
                 showNotification('Clipboard is empty');
@@ -1538,7 +1551,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('copy', () => {
         setTimeout(async () => {
-            if (!desktopApi && autoSendEnabled && !syncPaused && isBrokerConnected() && partnerConnected && isSessionPaired()) {
+            if (
+                !desktopApi &&
+                autoSendEnabled &&
+                !syncPaused &&
+                isBrokerConnected() &&
+                partnerConnected &&
+                isSessionPaired()
+            ) {
                 await sendCurrentClipboardIfNew();
             }
         }, 100);
@@ -1772,11 +1792,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 historySearchInput.focus();
             },
             onTogglePin: togglePinItem,
-            onCopyItem: (item) => writeToClipboard({
-                type: item.type,
-                data: item.data,
-                mimeType: item.mimeType
-            }),
+            onCopyItem: (item) =>
+                writeToClipboard({
+                    type: item.type,
+                    data: item.data,
+                    mimeType: item.mimeType
+                }),
             onDownloadImage: (item) => downloadImage(item.data, item.mimeType),
             onDownloadFile: (item) => downloadFileItem(item),
             onDeleteItem: deleteHistoryItem
