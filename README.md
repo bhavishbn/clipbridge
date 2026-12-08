@@ -1,98 +1,48 @@
-# Clipbridge - P2P Clipboard Sync
+# Clipbridge
 
-Seamlessly sync your clipboard between devices (laptop ↔ mobile) using a web-based interface.
+Clipbridge transfers clipboard content and files between paired devices. The web client handles text and supported clipboard images. The Electron desktop app can also detect copied files and folders on supported operating systems.
 
-## Why Use Clipbridge?
+## Pair devices
 
-Ever copied something on your laptop and needed it on your phone? Or found code on your phone that you needed on your computer? Clipbridge solves this problem by:
+1. Open Clipbridge on the first device and keep it running.
+2. Scan its QR code with the second device, or open the copied secure pairing link.
+3. Approve the pairing on the first device.
+4. Copy text or an image to sync it. In the desktop app, copy files or folders in the operating system to send them. Received desktop files are saved under `Downloads/Clipbridge`.
 
-- **Instantly transfer text** between devices without messaging apps
-- **Share images and files** from the app with the Share files button
-- **Copy code snippets** from phone to laptop for development
-- **Share links** from laptop to phone for social media
-- **Send addresses** from laptop to phone for navigation
-- **Transfer notes** quickly without emailing or messaging
+Pairing links expire after 10 minutes. The link's encryption key is in its URL fragment, which browsers do not send to the page server. Clipboard and file payloads use AES-GCM encryption and travel through the MQTT relay as encrypted chunks. The relay still observes connection metadata and traffic timing/size. Transfers are limited to 8 MB per file. The receiver acknowledges completed transfers; failed transfers can be retried from their history card. Retry resumes acknowledged chunks while both app instances retain the active pairing session.
 
-No more typing out long URLs, codes, or addresses manually. Just copy on one device, and it appears on the other!
+Browser clipboard access requires a secure context (HTTPS or localhost) and user-granted permissions. Browsers do not expose copied filesystem folders, so automatic folder copy detection requires the desktop app. Browser users can select files from the Share files button.
 
-## How to Use
+## Run the desktop app
 
-### Step 1: Start the Server
-
-Using ngrok (recommended - works from anywhere):
 ```powershell
-.\start-with-ngrok.ps1
+cd electron
+npm install
+npm start
 ```
 
-This opens two windows and gives you an HTTPS URL like `https://xxxx.ngrok-free.app`
+For a local web session, start the HTTPS server with `node server.js`, or expose the web server through a trusted HTTPS tunnel for phone pairing. The included GitHub Pages workflow also requires GitHub repository Settings → Pages to use GitHub Actions as its deployment source.
 
-### Step 2: Open on Your Laptop
+## Build installers
 
-1. Open the URL in your browser
-2. You'll see your **Device ID** (5-character code)
-3. A **QR code** will be displayed
-4. Status shows "Waiting for partner..."
+From the `electron` directory:
 
-### Step 3: Connect Your Phone
+```powershell
+npm run build:win
+npm run build:mac
+npm run build:linux
+```
 
-**Scan QR Code (Easiest):**
-1. Open your phone's camera or QR scanner
-2. Point at the QR code on your laptop screen
-3. Tap the link that appears
-4. Phone opens Clipbridge and auto-connects
+Release signing credentials and platform-specific signing setup are required for signed installers. Do not distribute unsigned builds as trusted production releases.
 
-**Or Enter Device ID Manually:**
-1. On your phone, open the same URL
-2. Enter the 5-character Device ID from your laptop
-3. Click "Connect"
+## Current limits
 
-### Step 4: Start Syncing
-
-Once connected:
-- Both devices show "Partner Connected" status
-- **Copy text** on either device; supported clipboard images also sync automatically
-- Use **Share files** to send selected files and photos
-- Received files can be downloaded from clipboard history
-- See clipboard history with timestamps
-
-### Step 5: Manual Sync (Optional)
-
-If auto-sync doesn't work:
-1. Copy text on your device
-2. Click "Push Current Clipboard" button
-3. Text is sent to your partner
-
-### Step 6: Disconnect
-
-Click "Disconnect" button to stop syncing and return to waiting for new connections.
-
-## Features
-
-- Real-time sync via MQTT
-- QR code connection for easy mobile pairing
-- Clipboard history (last 7 items)
-- Image and file sharing (up to 8 MB per item)
-- Auto-sync on copy events
-- Connection status with heartbeat monitoring
-- Partner disconnect detection
-- Auto-reconnection on network drops
-- Modern glassmorphism UI
-
-## Troubleshooting
-
-**Phone can't reach the page?**
-- Use ngrok to bypass local network issues
-- Ensure both devices have internet connection
-
-**Clipboard sync not working?**
-- Ensure you're using HTTPS (required by browsers)
-- Allow clipboard permissions in browser
-- Verify both devices show "Partner Connected"
-
-**Connection drops?**
-- App auto-reconnects - wait a few seconds
-- Refresh page if issues persist
+- Transfer history is held in memory and clears when the app reloads.
+- Resume works within the current paired app sessions; it does not survive either app restarting.
+- Folder contents transfer as individual files with their relative paths. Empty directories are not transferred.
+- Pairing and relay delivery require internet access. Bluetooth mesh is not implemented.
+- Validate copied-file clipboard formats and camera/scanner behavior on each target OS and browser before broad release.
 
 ## License
 
-MIT License - Feel free to use and modify!
+MIT

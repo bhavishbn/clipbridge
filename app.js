@@ -3,9 +3,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const myPeerIdEl = document.getElementById('myPeerId');
     const copyIdBtn = document.getElementById('copyIdBtn');
     const qrcodeContainer = document.getElementById('qrcode');
-    const targetPeerIdInput = document.getElementById('targetPeerId');
-    const connectBtn = document.getElementById('connectBtn');
-    const pairingLink = document.getElementById('pairingLink');
     const scanBtn = document.getElementById('scanBtn');
     const stopScanBtn = document.getElementById('stopScanBtn');
     const scannerPanel = document.getElementById('scannerPanel');
@@ -28,8 +25,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // State
     const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    const pairing = window.ClipbridgePairing;
     let client = null;
     let myDeviceId = '';
+    let hostOffer = null;
+    let incomingOffer = pairing.readOffer(window.location.href);
+    let pairSecret = '';
+    const pendingTransfers = new Map();
+    const pendingChunkAcks = new Map();
+    const incomingTransfers = new Map();
+    const completedTransfers = new Set();
+    const TRANSFER_CHUNK_BYTES = 24 * 1024;
     let activeTopic = '';
     let history = [];
     const MAX_HISTORY = 7;
@@ -45,15 +51,43 @@ document.addEventListener('DOMContentLoaded', () => {
     const MAX_TRANSFER_BYTES = 8 * 1024 * 1024;
     let cameraStream = null;
     let scanFrame = null;
+    const desktopBridge = window.clipbridgeDesktop || null;
+
+    // Electron can read OS-level copied files and folders, which browser clipboard APIs cannot expose.
+    try {
+        if (desktopBridge) desktopBridge.onCopiedFiles(files => {
+            for (const file of files) {
+                if (file.error) {
+                    addToHistory({ type: 'file', name: file.name, data: '', mimeType: 'application/octet-stream' }, 'sent', 'failed');
+                    showNotification(`${file.name}: ${file.error}`);
+                    continue;
+                }
+                sendClipboardData({ type: 'file', data: file.data, mimeType: 'application/octet-stream', name: file.name });
+            }
+        });
+    } catch (_) {
+        // Standard browsers do not expose copied file paths; file/folder clipboard transfer needs the desktop app.
+    }
 
     // We need a unique client ID so we don't process our own messages
     const myClientId = 'client_' + Math.random().toString(16).substring(2, 10);
 
+    function displayCodeFor(offer) {
+        const code = offer.displayCode;
+        return `${code.slice(0, 3)} ${code.slice(3)}`;
+    }
+
     function initNetwork() {
         updateStatus('Connecting to Cloud Relay...', false);
         
-        // Generate a 5-character room code
-        myDeviceId = Math.random().toString(36).substring(2, 7).toUpperCase();
+        try {
+            hostOffer = pairing.createOffer();
+            myDeviceId = hostOffer.roomId;
+            pairSecret = hostOffer.secret;
+        } catch (error) {
+            updateStatus(error.message, false);
+            return;
+        }
         
         client = mqtt.connect(BROKER_URL, {
             clientId: myClientId,
@@ -81,14 +115,75 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         });
 
-        client.on('message', (topic, message) => {
+        client.on('message', async (topic, message) => {
             if (topic === activeTopic) {
                 try {
-                    const data = JSON.parse(message.toString());
+                    const envelope = JSON.parse(message.toString());
+                    if (!pairSecret) return;
+                    const data = await pairing.decrypt(pairSecret, envelope);
                     // Ignore our own messages
                     if (data.sender !== myClientId) {
+                        if (data.type === 'transfer-ack') {
+                            const pending = pendingTransfers.get(data.transferId);
+                            if (pending) {
+                                pending.item.status = 'sent';
+                                pending.item.progress = 100;
+                                renderHistory();
+                                pending.resolve(true);
+                                pendingTransfers.delete(data.transferId);
+                            }
+                            return;
+                        }
+                        if (data.type === 'transfer-chunk-ack') {
+                            const pending = pendingChunkAcks.get(`${data.transferId}:${data.index}`);
+                            if (pending) {
+                                pending.resolve();
+                                pendingChunkAcks.delete(`${data.transferId}:${data.index}`);
+                            }
+                            return;
+                        }
+                        if (data.type === 'transfer-start') {
+                            if (!Number.isInteger(data.size) || data.size < 0 || data.size > MAX_TRANSFER_BYTES ||
+                                !Number.isInteger(data.chunkCount) || data.chunkCount !== Math.ceil(data.size / TRANSFER_CHUNK_BYTES) ||
+                                !data.metadata || typeof data.metadata.type !== 'string') return;
+                            if (completedTransfers.has(data.transferId)) {
+                                sendSecurePacket({ sender: myClientId, type: 'transfer-ack', transferId: data.transferId });
+                            } else if (!incomingTransfers.has(data.transferId)) {
+                                incomingTransfers.set(data.transferId, { metadata: data.metadata, chunks: new Array(data.chunkCount), received: 0 });
+                            }
+                            return;
+                        }
+                        if (data.type === 'transfer-chunk') {
+                            const incoming = incomingTransfers.get(data.transferId);
+                            if (incoming && Number.isInteger(data.index) && data.index >= 0 && data.index < incoming.chunks.length) {
+                                if (!incoming.chunks[data.index]) {
+                                    incoming.chunks[data.index] = data.payload;
+                                    incoming.received++;
+                                }
+                                sendSecurePacket({ sender: myClientId, type: 'transfer-chunk-ack', transferId: data.transferId, index: data.index });
+                            }
+                            return;
+                        }
+                        if (data.type === 'transfer-end') {
+                            const incoming = incomingTransfers.get(data.transferId);
+                            if (!incoming || incoming.received !== incoming.chunks.length) return;
+                            incomingTransfers.delete(data.transferId);
+                            completedTransfers.add(data.transferId);
+                            const content = await restoreTransfer(incoming.metadata, incoming.chunks);
+                            const historyItem = addToHistory(content, 'received');
+                            await writeToClipboard(content);
+                            await sendSecurePacket({ sender: myClientId, type: 'transfer-ack', transferId: data.transferId });
+                            if (historyItem) showNotification(`Received ${content.name || content.type}`);
+                            return;
+                        }
                         // If it's a ping from a partner joining the room, update the Host UI!
                         if (data.type === 'ping') {
+                            if (partnerConnected) return;
+                            if (!hostOffer || Date.now() > hostOffer.expiresAt) {
+                                showNotification('This pairing code expired. Refresh the host device to create a new one.');
+                                return;
+                            }
+                            if (!window.confirm('A device wants to connect. Approve this pairing?')) return;
                             partnerConnected = true;
                             lastHeartbeat = Date.now();
                             updateStatus('Partner Connected!', true);
@@ -96,8 +191,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             connectionPanel.classList.add('hidden');
                             clipboardPanel.classList.remove('hidden');
                             startClipboardCheck();
-                            // Send pong back
-                            sendHeartbeat('pong');
+                            // Host approval is sent only after the confirmation above.
+                            sendSecurePacket({ sender: myClientId, type: 'pair-approved' });
                             return;
                         }
 
@@ -106,9 +201,20 @@ document.addEventListener('DOMContentLoaded', () => {
                             partnerConnected = true;
                             lastHeartbeat = Date.now();
                             updateLiveConnection();
-                            if (data.type === 'heartbeat') {
-                                sendHeartbeat('heartbeat');
-                            }
+                            return;
+                        }
+
+                        if (data.type === 'pair-approved') {
+                            partnerConnected = true;
+                            lastHeartbeat = Date.now();
+                            updateStatus('Partner Connected!', true);
+                            updateLiveConnection();
+                            connectionPanel.classList.add('hidden');
+                            clipboardPanel.classList.remove('hidden');
+                            startHeartbeat();
+                            startClipboardCheck();
+                            showNotification('Pairing approved');
+                            if (incomingOffer) window.history.replaceState({}, document.title, window.location.pathname);
                             return;
                         }
 
@@ -121,19 +227,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             return;
                         }
 
-                        // Otherwise it's clipboard content (text, image, or file)
-                        if (data.payload) {
-                            const content = {
-                                type: data.type || 'text',
-                                data: data.payload,
-                                mimeType: data.mimeType || null,
-                                name: data.name || null,
-                                status: 'sent'
-                            };
-                            addToHistory(content, 'received');
-                            writeToClipboard(content);
-                            showNotification(`Received ${content.type}`);
-                        }
                     }
                 } catch (e) {
                     console.error('Failed to parse message', e);
@@ -144,6 +237,7 @@ document.addEventListener('DOMContentLoaded', () => {
         client.on('error', (err) => {
             console.error('MQTT error:', err);
             isConnected = false;
+            updateLiveConnection();
             updateStatus('Connection Error - Retrying...', false);
         });
 
@@ -162,16 +256,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function setupHostUI() {
-        myPeerIdEl.textContent = myDeviceId;
+        myPeerIdEl.textContent = displayCodeFor(hostOffer);
         partnerConnected = false;
         updateStatus('Waiting for partner...', true);
         
         // Generate QR Code containing the full URL with ID
-        const connectUrl = `${window.location.origin}${window.location.pathname}?connect=${myDeviceId}`;
+        const connectUrl = pairing.offerUrl(window.location.href.split(/[?#]/)[0], hostOffer);
         qrcodeContainer.innerHTML = '';
-        pairingLink.href = connectUrl;
-        pairingLink.textContent = connectUrl;
-        pairingLink.hidden = false;
         if (typeof QRCode !== 'undefined') {
             try {
                 new QRCode(qrcodeContainer, {
@@ -184,25 +275,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             } catch (error) {
                 console.error('QR code generation failed', error);
-                qrcodeContainer.textContent = 'QR unavailable. Open the link below.';
+                qrcodeContainer.textContent = 'QR unavailable. Reload to try again.';
             }
         } else {
-            qrcodeContainer.textContent = 'QR library unavailable. Open the link below.';
+            qrcodeContainer.textContent = 'QR library unavailable. Reload to try again.';
         }
 
         // Check if we were launched from a QR code scan
-        const urlParams = new URLSearchParams(window.location.search);
-        if (urlParams.has('connect')) {
-            const targetId = urlParams.get('connect');
-            targetPeerIdInput.value = targetId;
+        if (incomingOffer && incomingOffer.expiresAt > Date.now()) {
             // Auto connect
-            setTimeout(() => connectBtn.click(), 500);
+            setTimeout(connectToOffer, 500);
         }
     }
 
     async function startScanner() {
         if (!('BarcodeDetector' in window)) {
-            scannerHint.textContent = 'This browser does not support camera QR scanning. Use your camera app or enter the Device ID.';
+            scannerHint.textContent = 'This browser cannot scan with its own camera. Use your device’s camera app to scan the QR.';
             scannerPanel.classList.remove('hidden');
             return;
         }
@@ -219,16 +307,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     const codes = await detector.detect(scannerVideo);
                     if (codes.length) {
                         const scanned = codes[0].rawValue;
-                        let id = scanned;
-                        try { id = new URL(scanned).searchParams.get('connect') || scanned; } catch (_) {}
-                        id = id.trim().toUpperCase();
-                        if (/^[A-Z0-9]{5}$/.test(id)) {
-                            targetPeerIdInput.value = id;
+                        const offer = pairing.readOffer(scanned);
+                        if (offer && offer.expiresAt > Date.now()) {
+                            incomingOffer = offer;
                             stopScanner();
-                            connectBtn.click();
+                            connectToOffer();
                             return;
                         }
-                        scannerHint.textContent = 'That QR code is not a Clipbridge pairing code.';
+                        scannerHint.textContent = 'That QR code is invalid or expired.';
                     }
                 } catch (error) {
                     console.warn('QR scan failed', error);
@@ -237,7 +323,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             scanFrame = requestAnimationFrame(scan);
         } catch (error) {
-            scannerHint.textContent = 'Could not open camera. Allow camera access or enter the Device ID.';
+            scannerHint.textContent = 'Could not open the camera. Allow camera access or scan with your device’s camera app.';
             scannerPanel.classList.remove('hidden');
         }
     }
@@ -255,15 +341,13 @@ document.addEventListener('DOMContentLoaded', () => {
     stopScanBtn.addEventListener('click', stopScanner);
     window.addEventListener('pagehide', stopScanner);
 
-    // Connect to another peer's room
-    connectBtn.addEventListener('click', () => {
-        const targetId = targetPeerIdInput.value.trim().toUpperCase();
-        if (!targetId) {
-            showNotification('Please enter a Device ID');
+    function connectToOffer() {
+        if (!incomingOffer || incomingOffer.expiresAt <= Date.now()) {
+            showNotification('This QR code has expired. Scan a fresh code.');
             return;
         }
-
-        if (targetId === myDeviceId) {
+        const targetId = incomingOffer.roomId;
+        if (hostOffer && targetId === hostOffer.roomId) {
             showNotification('Cannot connect to your own device');
             return;
         }
@@ -274,6 +358,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         updateStatus('Joining Room...', false);
+        pairSecret = incomingOffer.secret;
         
         // Unsubscribe from our old room, subscribe to the target room
         client.unsubscribe(activeTopic);
@@ -281,32 +366,26 @@ document.addEventListener('DOMContentLoaded', () => {
         
         client.subscribe(activeTopic, { qos: 1 }, (err) => {
             if (!err) {
-                partnerConnected = true;
-                lastHeartbeat = Date.now();
-                updateStatus('Connected & Linked!', true);
-                updateLiveConnection();
-                // Switch UI
-                connectionPanel.classList.add('hidden');
-                clipboardPanel.classList.remove('hidden');
-                startHeartbeat();
-                startClipboardCheck();
-                
-                // Send a ping so the other side knows we joined
+                partnerConnected = false;
+                updateStatus('Waiting for approval…', false);
+                liveConnection.dataset.state = 'waiting';
+                liveConnectionText.textContent = 'Waiting for host approval';
                 sendHeartbeat('ping');
-                showNotification('Connected to partner!');
+                showNotification('Pairing request sent. Approve it on the other device.');
             } else {
                 showNotification('Failed to join room. Please try again.');
                 updateStatus('Failed to join', false);
                 // Re-subscribe to own room
                 activeTopic = `clipbridge/room_${myDeviceId}`;
+                pairSecret = hostOffer.secret;
                 client.subscribe(activeTopic);
             }
         });
-    });
+    }
 
     // Copy ID button
     copyIdBtn.addEventListener('click', () => {
-        navigator.clipboard.writeText(myPeerIdEl.textContent).then(() => {
+        navigator.clipboard.writeText(displayCodeFor(hostOffer)).then(() => {
             const originalIcon = copyIdBtn.innerHTML;
             copyIdBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>';
             setTimeout(() => {
@@ -335,7 +414,7 @@ document.addEventListener('DOMContentLoaded', () => {
     disconnectBtn.addEventListener('click', () => {
         // Send disconnect notification to partner
         if (partnerConnected && isConnected) {
-            client.publish(activeTopic, JSON.stringify({ sender: myClientId, type: 'disconnect' }));
+            sendHeartbeat('disconnect');
         }
         
         stopHeartbeat();
@@ -345,6 +424,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Switch back to our own room
         client.unsubscribe(activeTopic);
         activeTopic = `clipbridge/room_${myDeviceId}`;
+        pairSecret = hostOffer.secret;
         client.subscribe(activeTopic, { qos: 1 });
         
         connectionPanel.classList.remove('hidden');
@@ -385,10 +465,125 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function sendHeartbeat(type) {
         if (client && client.connected && activeTopic) {
-            client.publish(activeTopic, JSON.stringify({
+            sendSecurePacket({
                 sender: myClientId,
                 type: type
-            }));
+            });
+        }
+    }
+
+    async function sendSecurePacket(data, callback) {
+        try {
+            if (!pairSecret || !client || !client.connected || !activeTopic) throw new Error('Secure pairing is not active.');
+            const envelope = await pairing.encrypt(pairSecret, data);
+            client.publish(activeTopic, JSON.stringify(envelope), { qos: 1 }, callback || (() => {}));
+        } catch (error) {
+            if (callback) callback(error);
+            else console.error('Secure message failed:', error);
+        }
+    }
+
+    function contentToBytes(content) {
+        if (content.type === 'text') return new TextEncoder().encode(content.data);
+        const encoded = content.data.split(',')[1] || '';
+        const raw = atob(encoded);
+        return Uint8Array.from(raw, character => character.charCodeAt(0));
+    }
+
+    async function restoreTransfer(metadata, chunks) {
+        const decodedChunks = chunks.map(chunk => Uint8Array.from(atob(chunk), character => character.charCodeAt(0)));
+        const totalLength = decodedChunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        if (totalLength !== metadata.size || totalLength > MAX_TRANSFER_BYTES) throw new Error('Transfer size did not match its manifest.');
+        const bytes = new Uint8Array(totalLength);
+        let position = 0;
+        for (const chunk of decodedChunks) {
+            bytes.set(chunk, position);
+            position += chunk.length;
+        }
+        if (metadata.type === 'text') return { ...metadata, data: new TextDecoder().decode(bytes) };
+        let binaryString = '';
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+            binaryString += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+        }
+        return { ...metadata, data: `data:${metadata.mimeType || 'application/octet-stream'};base64,${btoa(binaryString)}` };
+    }
+
+    function publishSecure(data) {
+        return new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('Relay publish timed out')), 15000);
+            sendSecurePacket(data, error => {
+                clearTimeout(timeout);
+                if (error) reject(error);
+                else resolve();
+            });
+        });
+    }
+
+    async function transmitTransfer(content, item) {
+        const transferId = item.transferId || crypto.randomUUID();
+        item.transferId = transferId;
+        item.acknowledgedChunks = item.acknowledgedChunks || [];
+        const bytes = contentToBytes(content);
+        const chunks = [];
+        for (let offset = 0; offset < bytes.length; offset += TRANSFER_CHUNK_BYTES) {
+            const chunk = bytes.subarray(offset, offset + TRANSFER_CHUNK_BYTES);
+            let binary = '';
+            chunk.forEach(byte => { binary += String.fromCharCode(byte); });
+            chunks.push(btoa(binary));
+        }
+        const metadata = { type: content.type, mimeType: content.mimeType || null, name: content.name || null, size: bytes.length };
+        let finishAck;
+        let failAck;
+        const ack = new Promise((resolve, reject) => { finishAck = resolve; failAck = reject; });
+        let ackTimeout;
+        pendingTransfers.set(transferId, {
+            item,
+            resolve: result => { clearTimeout(ackTimeout); finishAck(result); }
+        });
+
+        try {
+            await publishSecure({ sender: myClientId, type: 'transfer-start', transferId, metadata, size: bytes.length, chunkCount: chunks.length });
+            for (let index = 0; index < chunks.length; index++) {
+                if (item.acknowledgedChunks.includes(index)) continue;
+                let delivered = false;
+                for (let attempt = 0; attempt < 3 && !delivered; attempt++) {
+                    const key = `${transferId}:${index}`;
+                    const chunkAck = new Promise((resolve, reject) => {
+                        const timeout = setTimeout(() => {
+                            pendingChunkAcks.delete(key);
+                            reject(new Error('Chunk acknowledgement timed out'));
+                        }, 10000);
+                        pendingChunkAcks.set(key, {
+                            resolve: () => { clearTimeout(timeout); resolve(); },
+                            cancel: () => { clearTimeout(timeout); resolve(); }
+                        });
+                    });
+                    try {
+                        await publishSecure({ sender: myClientId, type: 'transfer-chunk', transferId, index, payload: chunks[index] });
+                        await chunkAck;
+                        item.acknowledgedChunks.push(index);
+                        delivered = true;
+                    } catch (error) {
+                        const pending = pendingChunkAcks.get(key);
+                        if (pending) pending.cancel();
+                        pendingChunkAcks.delete(key);
+                        if (attempt === 2) throw error;
+                    }
+                }
+                item.progress = Math.round((item.acknowledgedChunks.length / Math.max(chunks.length, 1)) * 95);
+                renderHistory();
+            }
+            ackTimeout = setTimeout(() => {
+                pendingTransfers.delete(transferId);
+                failAck(new Error('Receiver did not confirm the transfer'));
+            }, 30000);
+            await publishSecure({ sender: myClientId, type: 'transfer-end', transferId });
+            await ack;
+        } catch (error) {
+            pendingTransfers.delete(transferId);
+            item.status = 'failed';
+            item.error = error.message;
+            renderHistory();
         }
     }
 
@@ -597,18 +792,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const item = addToHistory(content, 'sent', 'sending');
             if (!item) return false;
-            const payload = JSON.stringify({
-                sender: myClientId,
-                type: content.type,
-                payload: content.data,
-                mimeType: content.mimeType || null,
-                name: content.name || null
-            });
-            client.publish(activeTopic, payload, { qos: 1 }, (error) => {
-                item.status = error ? 'failed' : 'sent';
-                item.error = error ? error.message : '';
-                renderHistory();
-            });
+            transmitTransfer(content, item);
             lastSentClipboardKey = contentKey;
             lastSentClipboardAt = now;
             lastClipboardContent = content.data;
@@ -632,12 +816,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     })
                 ]);
             } else if (content.type === 'file') {
-                downloadFile(content.data, content.mimeType, content.name);
-                return;
+                if (desktopBridge) {
+                    await desktopBridge.saveReceivedFile({ data: content.data, name: content.name });
+                    showNotification(`Saved ${content.name || 'file'} to Downloads/Clipbridge`);
+                } else {
+                    downloadFile(content.data, content.mimeType, content.name);
+                }
+                return true;
             }
+            return true;
         } catch (err) {
             console.error('Failed to write to clipboard:', err);
             showNotification('Failed to write to clipboard. Check permissions.');
+            return true;
         }
     }
 
@@ -723,6 +914,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const transferState = item.direction === 'sent'
                 ? `<span class="transfer-state ${item.status || 'sent'}">${item.status === 'sending' ? 'Sending…' : item.status === 'failed' ? 'Not sent' : 'Sent'}</span>`
                 : '';
+            const progressHtml = item.status === 'sending'
+                ? `<div class="transfer-progress" role="progressbar" aria-valuenow="${item.progress || 0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${item.progress || 0}%"></span></div>`
+                : '';
             const retryBtnHtml = item.direction === 'sent' && item.status === 'failed'
                 ? `<button class="retry-item-btn secondary-btn" data-index="${index}" type="button">Try again</button>`
                 : '';
@@ -780,6 +974,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="history-content">
                     ${contentHtml}
                     <div class="history-time">${dirIcon} • ${timeStr} ${typeBadge} ${transferState}</div>
+                    ${progressHtml}
                 </div>
                 <div class="history-actions">
                     <button class="icon-btn copy-item-btn" title="Copy to clipboard" data-index="${index}">

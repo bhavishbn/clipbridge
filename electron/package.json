@@ -18,6 +18,7 @@
     },
     "files": [
       "electron/**",
+      "pairing.js",
       "index.html",
       "styles.css",
       "app.js",

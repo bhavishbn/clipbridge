@@ -36,27 +36,23 @@
 
             <div class="pairing-container">
                 <div class="host-section">
-                    <h3>Your Device ID</h3>
+                    <h3>Scan to connect</h3>
                     <div class="device-id-box">
                         <code id="myPeerId">Loading...</code>
-                        <button id="copyIdBtn" class="icon-btn" title="Copy ID">
+                        <button id="copyIdBtn" class="icon-btn" title="Copy pairing code">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                         </button>
                     </div>
                     <div id="qrcode" class="qr-container"></div>
-                    <a id="pairingLink" class="pairing-link" href="#" hidden>Open pairing link</a>
-                    <p class="hint">Scan on mobile to connect</p>
+                    <p class="hint">One-time pairing code · expires in 10 minutes</p>
                 </div>
 
                 <div class="divider">OR</div>
 
                 <div class="connect-section">
-                    <h3>Connect to Device</h3>
-                    <div class="input-group">
-                        <input type="text" id="targetPeerId" placeholder="Enter remote Device ID">
-                        <button id="connectBtn" class="primary-btn">Connect</button>
-                        <button id="scanBtn" class="secondary-btn" type="button">Scan QR code</button>
-                    </div>
+                    <h3>Join a device</h3>
+                    <p class="hint">Scan its QR code with this camera, or use your device’s camera app.</p>
+                    <button id="scanBtn" class="primary-btn" type="button">Scan QR code</button>
                     <div id="scannerPanel" class="scanner-panel hidden">
                         <video id="scannerVideo" playsinline></video>
                         <p id="scannerHint" class="hint">Point your camera at the other device's QR code.</p>
@@ -82,7 +78,7 @@
                 </div>
             </div>
             <div class="sync-hint">
-                <p>💡 After copying from another app, click "Sync Clipboard" to send it to your partner</p>
+                <p>🔒 Transfers are encrypted between paired devices. Files send in chunks with progress and receiver confirmation.</p>
             </div>
             <div class="history-stack" id="historyStack">
                 <!-- Items will be injected here via JS -->
@@ -131,6 +127,7 @@ npm run build:win  # or build:mac, build:linux</code></pre>
         </div>
     </main>
 
+    <script src="pairing.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
+  group: github-pages
   cancel-in-progress: false
 
 jobs:
@@ -23,15 +23,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v4
-
-      - name: Upload artifact
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Prepare web app
+        run: |
+          mkdir public
+          cp index.html styles.css app.js pairing.js manifest.json public/
+      - name: Upload web app
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
-
-      - name: Deploy to GitHub Pages
+          path: public
+      - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
