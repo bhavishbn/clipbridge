@@ -12,7 +12,10 @@ function read(relPath) {
 }
 
 test('no Math.random or innerHTML in application scripts', () => {
-    for (const file of ['app.js', 'security.js']) {
+    const srcFiles = fs.existsSync(path.join(ROOT_DIR, 'src'))
+        ? fs.readdirSync(path.join(ROOT_DIR, 'src')).filter((f) => f.endsWith('.js')).map((f) => path.join('src', f))
+        : [];
+    for (const file of ['app.js', 'security.js', ...srcFiles]) {
         const src = read(file);
         assert.equal(/\bMath\.random\s*\(/.test(src), false, `${file} must not use Math.random`);
         assert.equal(/\.innerHTML\b/.test(src), false, `${file} must not use innerHTML`);

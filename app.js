@@ -1,7 +1,8 @@
 document.addEventListener('DOMContentLoaded', () => {
     const sec = window.ClipbridgeSecurity;
-    if (!sec) {
-        console.error('Clipbridge security module failed to load');
+    const cryptoMod = window.ClipbridgeCrypto;
+    if (!sec || !cryptoMod) {
+        console.error('Clipbridge security or crypto module failed to load');
         return;
     }
 
@@ -96,8 +97,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const DEFAULT_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
     const HOSTED_WEB_URL = 'https://bhavishbn.github.io/clipbridge/';
     const BROKER_STORAGE_KEY = 'clipbridge_broker_url_v1';
-    const TRUSTED_STORAGE_KEY = 'clipbridge_trusted_devices_v1';
-    const HISTORY_STORAGE_KEY = 'clipbridge_encrypted_history_v1';
     const THEME_STORAGE_KEY = 'clipbridge_theme_v1';
     const PUBLISH_TIMEOUT_MS = 10000;
     const HEARTBEAT_INTERVAL_MS = 20000;
@@ -341,80 +340,18 @@ document.addEventListener('DOMContentLoaded', () => {
         return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
     }
 
-    // Persistent ECDSA Device Identity (non-extractable CryptoKey in IndexedDB)
-    async function loadOrCreateIdentityKeyPair() {
-        if (typeof indexedDB === 'undefined') {
-            return sec.generateIdentityKeyPair();
-        }
-        try {
-            const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('clipbridge_identity_v1', 1);
-                req.onupgradeneeded = () => {
-                    if (!req.result.objectStoreNames.contains('keys')) {
-                        req.result.createObjectStore('keys');
-                    }
-                };
-                req.onsuccess = () => resolve(req.result);
-                req.onerror = () => reject(req.error);
-            });
-
-            const existing = await new Promise((resolve, reject) => {
-                const tx = db.transaction('keys', 'readonly');
-                const getReq = tx.objectStore('keys').get('deviceIdentity');
-                getReq.onsuccess = () => resolve(getReq.result || null);
-                getReq.onerror = () => reject(getReq.error);
-            });
-
-            if (existing && existing.privateKey && existing.publicSpki && existing.fingerprint) {
-                db.close();
-                return existing;
-            }
-
-            const fresh = await sec.generateIdentityKeyPair();
-            await new Promise((resolve, reject) => {
-                const tx = db.transaction('keys', 'readwrite');
-                tx.objectStore('keys').put(fresh, 'deviceIdentity');
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
-            });
-            db.close();
-            return fresh;
-        } catch (_err) {
-            return sec.generateIdentityKeyPair();
-        }
+    // Identity & Storage Wrappers (delegated to ClipbridgeCrypto)
+    function loadOrCreateIdentityKeyPair() {
+        return cryptoMod.loadOrCreateIdentityKeyPair(sec);
     }
 
-    // Trusted Devices Store
-    function loadTrustedDevices() {
-        try {
-            const raw = localStorage.getItem(TRUSTED_STORAGE_KEY);
-            if (!raw) return [];
-            const parsed = JSON.parse(raw);
-            if (!Array.isArray(parsed)) return [];
-            return parsed.filter((d) => (
-                d &&
-                typeof d === 'object' &&
-                typeof d.fingerprint === 'string' &&
-                typeof d.publicSpki === 'string' &&
-                typeof d.label === 'string'
-            ));
-        } catch (_err) {
-            return [];
-        }
+    function computeImageVisualKey(dataUrl) {
+        return cryptoMod.computeImageVisualKey(dataUrl);
     }
 
-    function saveTrustedDevices(list) {
-        try {
-            localStorage.setItem(TRUSTED_STORAGE_KEY, JSON.stringify(list));
-        } catch (_err) {
-            // Storage unavailable
-        }
-    }
-
-    function findTrustedDevice(fingerprint) {
-        if (!fingerprint) return null;
-        return loadTrustedDevices().find((d) => d.fingerprint === fingerprint) || null;
-    }
+    const loadTrustedDevices = () => cryptoMod.loadTrustedDevices();
+    const saveTrustedDevices = (list) => cryptoMod.saveTrustedDevices(list);
+    const findTrustedDevice = (fp) => cryptoMod.findTrustedDevice(fp);
 
     function renderTrustedDevices() {
         const list = loadTrustedDevices();
@@ -536,17 +473,14 @@ document.addEventListener('DOMContentLoaded', () => {
     async function savePersistedHistory() {
         if (!persistHistoryEnabled || !historyPassphrase) return;
         try {
-            const encrypted = await sec.encryptHistoryWithPassphrase(history, historyPassphrase);
-            localStorage.setItem(HISTORY_STORAGE_KEY, encrypted);
+            await cryptoMod.saveEncryptedHistory(sec, history, historyPassphrase);
         } catch (_err) {
             showNotification('Failed to encrypt saved history');
         }
     }
 
     function wipeSavedHistoryStorage() {
-        try {
-            localStorage.removeItem(HISTORY_STORAGE_KEY);
-        } catch (_err) {}
+        cryptoMod.clearEncryptedHistoryStorage();
         persistHistoryEnabled = false;
         historyPassphrase = null;
         persistHistoryToggle.checked = false;
@@ -566,11 +500,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function checkSavedEncryptedHistoryOnBoot() {
-        try {
-            if (localStorage.getItem(HISTORY_STORAGE_KEY)) {
-                unlockHistoryBanner.classList.remove('hidden');
-            }
-        } catch (_err) {}
+        if (cryptoMod.hasEncryptedHistory()) {
+            unlockHistoryBanner.classList.remove('hidden');
+        }
     }
 
     openUnlockHistoryBtn.addEventListener('click', () => {
@@ -615,13 +547,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 showNotification('Encrypted local history persistence enabled', 'success');
             } else if (passphraseModalMode === 'unlock') {
                 try {
-                    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-                    if (!raw) {
+                    const unlocked = await cryptoMod.unlockEncryptedHistory(sec, pass);
+                    if (!unlocked) {
                         unlockHistoryBanner.classList.add('hidden');
                         historyPassphraseBox.classList.add('hidden');
                         return;
                     }
-                    const unlocked = await sec.decryptHistoryWithPassphrase(raw, pass);
                     historyPassphrase = pass;
                     persistHistoryEnabled = true;
                     persistHistoryToggle.checked = true;
@@ -853,31 +784,6 @@ document.addEventListener('DOMContentLoaded', () => {
     function isSessionPaired() {
         const ctrl = getActiveController();
         return Boolean(ctrl && ctrl.getPhase() === 'paired');
-    }
-
-    async function computeImageVisualKey(dataUrl) {
-        try {
-            const img = new Image();
-            await new Promise((resolve, reject) => {
-                img.onload = resolve;
-                img.onerror = reject;
-                img.src = dataUrl;
-            });
-            const canvas = document.createElement('canvas');
-            canvas.width = 64;
-            canvas.height = 64;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) return dataUrl;
-            ctx.drawImage(img, 0, 0, 64, 64);
-            const pixels = ctx.getImageData(0, 0, 64, 64).data;
-            const digest = await window.crypto.subtle.digest('SHA-256', pixels);
-            const hex = Array.from(new Uint8Array(digest))
-                .map((b) => b.toString(16).padStart(2, '0'))
-                .join('');
-            return `${img.naturalWidth}x${img.naturalHeight}:${hex}`;
-        } catch (_err) {
-            return dataUrl;
-        }
     }
 
     function renderHostPairingUI(pairingInfo) {

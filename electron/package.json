@@ -27,6 +27,7 @@
           "styles.css",
           "app.js",
           "security.js",
+          "src/**",
           "manifest.json",
           "vendor/**",
           "assets/**"
