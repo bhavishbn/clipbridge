@@ -71,6 +71,8 @@ test('server blocks path traversal, .cert/, source files, dotfiles, and non-GET 
             '/tests/security.test.js',
             '/../server.js',
             '/%2e%2e/.cert/key.pem',
+            '/%2e%2e/index.html',
+            '/foo/../index.html',
             '/..%2fserver.js',
             '/package.json'
         ];

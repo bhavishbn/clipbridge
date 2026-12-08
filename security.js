@@ -12,10 +12,11 @@
     const REPLAY_WINDOW_SIZE = 64;
     const MAX_TEXT_LENGTH = 256 * 1024;
     const MAX_FILE_LABEL_LENGTH = 512;
-    // Measured against broker.emqx.io (CONNACK maximumPacketSize = 1,048,576 bytes):
-    // 650 KiB data URL + JSON + AES-GCM + base64url envelope is ~888 KB, leaving >150 KB margin.
-    const MAX_IMAGE_DATA_URL_LENGTH = 650 * 1024;
-    const MAX_ENVELOPE_BYTES = 950 * 1024;
+    // Measured against broker.emqx.io (CONNACK maximumPacketSize = 1,048,576 bytes,
+    // occasional >546 KB timeouts observed): cap encoded image data URLs at 360 KiB
+    // (~270 KB raw) so JSON + AES-256-GCM + base64url envelopes stay strictly under 500 KB.
+    const MAX_IMAGE_DATA_URL_LENGTH = 360 * 1024;
+    const MAX_ENVELOPE_BYTES = 500 * 1000;
     const MAX_DEVICE_LABEL_LENGTH = 64;
 
     const ALLOWED_IMAGE_MIMES = Object.freeze([
@@ -424,7 +425,9 @@
             throw new Error('Image payload missing');
         }
         if (payload.length > MAX_IMAGE_DATA_URL_LENGTH) {
-            throw new Error(`Image exceeds maximum size (${Math.floor(MAX_IMAGE_DATA_URL_LENGTH / 1024)} KB data URL limit)`);
+            throw new Error(
+                `Image is too large (${Math.ceil(payload.length / 1024)} KB encoded; max ${Math.floor(MAX_IMAGE_DATA_URL_LENGTH / 1024)} KB so encrypted payload stays under 500 KB)`
+            );
         }
         const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/.exec(payload);
         if (!match || match[1] !== mimeType || match[2].length % 4 !== 0) {
@@ -575,7 +578,7 @@
         });
         const envelopeBytes = encoder.encode(envelopeJson).length;
         if (envelopeBytes > MAX_ENVELOPE_BYTES) {
-            throw new Error(`Encrypted payload (${envelopeBytes} bytes) exceeds broker limit (${MAX_ENVELOPE_BYTES} bytes)`);
+            throw new Error(`Encrypted payload (${Math.ceil(envelopeBytes / 1024)} KB) exceeds 500 KB limit`);
         }
         return { envelopeJson, envelopeBytes };
     }

@@ -344,3 +344,28 @@ test('strict schema validator blocks XSS types, SVG images, MIME mismatches, ove
     assert.equal(ok.type, 'image');
     assert.equal(ok.mimeType, 'image/png');
 });
+
+test('max-allowed encrypted image envelope stays strictly under 500 KB', async () => {
+    const host = sec.createHostController();
+    const init = await host.rotatePairing('init');
+    const guest = await sec.createGuestController({ pairingInput: init.pairingCode });
+    await performHandshake(host, guest);
+
+    const prefix = 'data:image/png;base64,';
+    const maxB64Len = sec.MAX_IMAGE_DATA_URL_LENGTH - prefix.length;
+    const validB64Len = maxB64Len - (maxB64Len % 4);
+    const maxDataUrl = prefix + 'A'.repeat(validB64Len);
+
+    const pkt = await guest.sendSessionMessage({
+        v: 1,
+        type: 'image',
+        mimeType: 'image/png',
+        payload: maxDataUrl
+    });
+    assert.ok(pkt.envelopeBytes < 500 * 1000, `Expected < 500000 bytes, got ${pkt.envelopeBytes}`);
+
+    const recv = await host.handleMessage(pkt.topic, pkt.envelopeJson);
+    assert.equal(recv.event, 'session_message');
+    assert.equal(recv.message.type, 'image');
+    assert.equal(recv.message.payload.length, maxDataUrl.length);
+});

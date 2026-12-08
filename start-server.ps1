@@ -1,16 +1,20 @@
-$port = 8080
-$rootPath = (Get-Location).Path
+param(
+    [int]$Port = 8080,
+    [switch]$NoBrowser
+)
+
+$rootPath = [System.IO.Path]::GetFullPath((Get-Location).Path)
 
 $publicFiles = @{
-    "/"                    = @{ File = "index.html";           Mime = "text/html; charset=utf-8" }
-    "/index.html"          = @{ File = "index.html";           Mime = "text/html; charset=utf-8" }
-    "/styles.css"          = @{ File = "styles.css";           Mime = "text/css; charset=utf-8" }
-    "/app.js"              = @{ File = "app.js";               Mime = "application/javascript; charset=utf-8" }
-    "/security.js"         = @{ File = "security.js";          Mime = "application/javascript; charset=utf-8" }
-    "/manifest.json"       = @{ File = "manifest.json";        Mime = "application/json; charset=utf-8" }
-    "/assets/icon.svg"     = @{ File = "assets\icon.svg";      Mime = "image/svg+xml" }
-    "/vendor/mqtt.min.js"  = @{ File = "vendor\mqtt.min.js";   Mime = "application/javascript; charset=utf-8" }
-    "/vendor/qrcode.min.js"= @{ File = "vendor\qrcode.min.js"; Mime = "application/javascript; charset=utf-8" }
+    "/"                     = @{ File = "index.html";            Mime = "text/html; charset=utf-8" }
+    "/index.html"           = @{ File = "index.html";            Mime = "text/html; charset=utf-8" }
+    "/styles.css"           = @{ File = "styles.css";            Mime = "text/css; charset=utf-8" }
+    "/app.js"               = @{ File = "app.js";                Mime = "application/javascript; charset=utf-8" }
+    "/security.js"          = @{ File = "security.js";           Mime = "application/javascript; charset=utf-8" }
+    "/manifest.json"        = @{ File = "manifest.json";         Mime = "application/json; charset=utf-8" }
+    "/assets/icon.svg"      = @{ File = "assets\icon.svg";       Mime = "image/svg+xml" }
+    "/vendor/mqtt.min.js"   = @{ File = "vendor\mqtt.min.js";    Mime = "application/javascript; charset=utf-8" }
+    "/vendor/qrcode.min.js" = @{ File = "vendor\qrcode.min.js";  Mime = "application/javascript; charset=utf-8" }
 }
 
 $cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
@@ -24,27 +28,35 @@ if (-not $ipAddress) {
     $ipAddress = "localhost"
 }
 
-$url = "http://$ipAddress`:$port"
+$listener = New-Object System.Net.HttpListener
+$boundLocalOnly = $false
+try {
+    $listener.Prefixes.Add("http://+:$Port/")
+    $listener.Start()
+} catch {
+    # Non-elevated Windows shells cannot bind http://+:PORT/ without URLACL; fall back to localhost/127.0.0.1
+    $listener = New-Object System.Net.HttpListener
+    $listener.Prefixes.Add("http://localhost:$Port/")
+    $listener.Prefixes.Add("http://127.0.0.1:$Port/")
+    $listener.Start()
+    $boundLocalOnly = $true
+}
+
+$url = if ($boundLocalOnly) { "http://localhost:$Port" } else { "http://$ipAddress`:$Port" }
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "  Clipbridge Server Started" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "IMPORTANT: For clipboard sync to work, you need:" -ForegroundColor Yellow
-Write-Host "  1. Both devices on the same WiFi network" -ForegroundColor White
-Write-Host "  2. HTTPS or localhost (browsers block clipboard API on HTTP)" -ForegroundColor White
-Write-Host ""
-Write-Host "For best results, use ngrok or similar to get HTTPS:" -ForegroundColor Yellow
-Write-Host "  ngrok http $port" -ForegroundColor Green
-Write-Host ""
+if ($boundLocalOnly) {
+    Write-Host "Bound to localhost/127.0.0.1 (run as Admin or use node server.js for LAN access)." -ForegroundColor Yellow
+}
 Write-Host "Local access: $url" -ForegroundColor Green
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
 
-Start-Process $url
-
-$listener = New-Object System.Net.HttpListener
-$listener.Prefixes.Add("http://+:$port/")
-$listener.Start()
+if (-not $NoBrowser) {
+    Start-Process $url
+}
 
 try {
     while ($listener.IsListening) {
@@ -64,12 +76,14 @@ try {
             continue
         }
 
+        $rawPath = ($request.RawUrl -split '\?')[0]
         $urlPath = $request.Url.LocalPath
-        $entry = $publicFiles[$urlPath]
+        $hasTraversal = $rawPath -match '(\.\.|\\|%2e|%5c)'
+        $entry = if (-not $hasTraversal) { $publicFiles[$urlPath] } else { $null }
 
         if ($null -ne $entry) {
             $filePath = [System.IO.Path]::GetFullPath((Join-Path $rootPath $entry.File))
-            if ($filePath.StartsWith($rootPath, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path $filePath -PathType Leaf)) {
+            if ($filePath.StartsWith($rootPath + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path $filePath -PathType Leaf)) {
                 $content = [System.IO.File]::ReadAllBytes($filePath)
                 $response.ContentType = $entry.Mime
                 $response.ContentLength64 = $content.Length

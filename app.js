@@ -43,6 +43,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // State
     const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    const PUBLISH_TIMEOUT_MS = 10000;
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const MAX_HISTORY = 7;
 
@@ -66,6 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let lastClipboardContent = '';
     let lastSentClipboardKey = '';
     let lastSentClipboardAt = 0;
+    let lastAutoSendErrorKey = '';
     let clipboardReadInProgress = false;
     let cameraStream = null;
     let scanFrame = null;
@@ -184,15 +186,25 @@ document.addEventListener('DOMContentLoaded', () => {
         activeSubscriptions.delete(topic);
     }
 
-    function publishPacket(packet) {
+    function publishPacket(packet, timeoutMs = PUBLISH_TIMEOUT_MS) {
         return new Promise((resolve, reject) => {
             if (!packet || !client || !client.connected) {
                 reject(new Error('Not connected to broker'));
                 return;
             }
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                reject(new Error('Publish timed out waiting for broker acknowledgment'));
+            }, timeoutMs);
+
             client.publish(packet.topic, packet.envelopeJson, { qos: 1 }, (err) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
                 if (err) {
-                    reject(err);
+                    reject(new Error(`Publish failed: ${err.message || 'broker rejected message'}`));
                     return;
                 }
                 resolve();
@@ -712,9 +724,10 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 verifyWaitStatus.textContent = 'Waiting for partner to confirm the code matches...';
             }
-        } catch (_err) {
-            showNotification('Failed to confirm verification');
+        } catch (err) {
+            showNotification(err.message || 'Failed to publish verification confirmation');
             confirmSasBtn.disabled = false;
+            verifyWaitStatus.textContent = '';
         }
     });
 
@@ -874,42 +887,43 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Clipboard Logic
     async function readClipboardContent() {
-        try {
-            const clipboardItems = await navigator.clipboard.read();
-            for (const item of clipboardItems) {
-                const imageType = item.types.find((type) => sec.ALLOWED_IMAGE_MIMES.includes(type));
-                if (imageType) {
-                    const blob = await item.getType(imageType);
-                    const base64 = await blobToBase64(blob);
-                    return {
-                        type: 'image',
-                        data: base64,
-                        mimeType: imageType
-                    };
+        const clipboardItems = await navigator.clipboard.read();
+        for (const item of clipboardItems) {
+            const imageType = item.types.find((type) => sec.ALLOWED_IMAGE_MIMES.includes(type));
+            if (imageType) {
+                const blob = await item.getType(imageType);
+                if (blob.size > sec.MAX_IMAGE_DATA_URL_LENGTH) {
+                    throw new Error(
+                        `Image is too large (${Math.ceil(blob.size / 1024)} KB; max ~270 KB raw so encrypted payload stays under 500 KB)`
+                    );
                 }
-                const unsupportedImage = item.types.find((type) => type.startsWith('image/'));
-                if (unsupportedImage) {
-                    showNotification(`Unsupported image format: ${unsupportedImage}`);
-                    return null;
-                }
-                const fileType = item.types.find((type) => type === 'application/x-webkit-file-list');
-                if (fileType) {
-                    return {
-                        type: 'file',
-                        data: 'File copying not supported in web browsers due to security restrictions'
-                    };
-                }
-            }
-
-            const text = await navigator.clipboard.readText();
-            if (text) {
+                const base64 = await blobToBase64(blob);
+                sec.validateImageContent(imageType, base64);
                 return {
-                    type: 'text',
-                    data: text
+                    type: 'image',
+                    data: base64,
+                    mimeType: imageType
                 };
             }
-        } catch (_err) {
-            // Clipboard permission not granted or unfocused
+            const unsupportedImage = item.types.find((type) => type.startsWith('image/'));
+            if (unsupportedImage) {
+                throw new Error(`Unsupported image format: ${unsupportedImage}`);
+            }
+            const fileType = item.types.find((type) => type === 'application/x-webkit-file-list');
+            if (fileType) {
+                return {
+                    type: 'file',
+                    data: 'File copying not supported in web browsers due to security restrictions'
+                };
+            }
+        }
+
+        const text = await navigator.clipboard.readText();
+        if (text) {
+            return {
+                type: 'text',
+                data: text
+            };
         }
         return null;
     }
@@ -943,8 +957,12 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 showNotification('Clipboard is empty');
             }
-        } catch (_err) {
-            showNotification('Clipboard access denied. Check browser permissions.');
+        } catch (err) {
+            if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+                showNotification('Clipboard access denied. Check browser permissions.');
+            } else {
+                showNotification((err && err.message) || 'Failed to read clipboard');
+            }
         }
     });
 
@@ -972,12 +990,17 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const content = await readClipboardContent();
             if (!content || content.data === lastClipboardContent) return;
+            lastAutoSendErrorKey = '';
             if (await sendClipboardData(content)) {
                 lastClipboardContent = content.data;
                 addToHistory(content, 'sent');
             }
-        } catch (_err) {
-            // Ignore transient read error
+        } catch (err) {
+            const msg = (err && err.message) || '';
+            if (msg && err.name !== 'NotAllowedError' && err.name !== 'SecurityError' && msg !== lastAutoSendErrorKey) {
+                lastAutoSendErrorKey = msg;
+                showNotification(msg);
+            }
         } finally {
             clipboardReadInProgress = false;
         }

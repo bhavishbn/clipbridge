@@ -95,13 +95,21 @@ function createRequestHandler(rootDir = __dirname) {
             return;
         }
 
+        let rawPathname;
         let pathname;
         try {
             const parsed = new URL(req.url || '/', 'https://localhost');
+            rawPathname = (req.url || '/').split('?')[0].split('#')[0];
             pathname = decodeURIComponent(parsed.pathname);
         } catch (_err) {
             res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
             res.end('Bad Request');
+            return;
+        }
+
+        if (rawPathname.includes('..') || rawPathname.includes('\\') || /%2e/i.test(rawPathname) || /%5c/i.test(rawPathname)) {
+            res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<h1>404 - File Not Found</h1>');
             return;
         }
 
