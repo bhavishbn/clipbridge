@@ -1,8 +1,9 @@
 document.addEventListener('DOMContentLoaded', () => {
     const sec = window.ClipbridgeSecurity;
     const cryptoMod = window.ClipbridgeCrypto;
+    const netMod = window.ClipbridgeNetwork;
     const scannerMod = window.ClipbridgeScanner;
-    if (!sec || !cryptoMod || !scannerMod) {
+    if (!sec || !cryptoMod || !netMod || !scannerMod) {
         console.error('Clipbridge core module failed to load');
         return;
     }
@@ -95,11 +96,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const syncHintText = document.getElementById('syncHintText');
 
     // Constants
-    const DEFAULT_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    const DEFAULT_BROKER_URL = netMod.DEFAULT_BROKER_URL;
     const HOSTED_WEB_URL = 'https://bhavishbn.github.io/clipbridge/';
-    const BROKER_STORAGE_KEY = 'clipbridge_broker_url_v1';
     const THEME_STORAGE_KEY = 'clipbridge_theme_v1';
-    const PUBLISH_TIMEOUT_MS = 10000;
     const HEARTBEAT_INTERVAL_MS = 20000;
     const HEARTBEAT_TIMEOUT_MS = 90000;
     const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -111,17 +110,13 @@ document.addEventListener('DOMContentLoaded', () => {
         : null;
     const myClientId = 'cb_' + sec.generateRandomId(8);
 
-    let activeBrokerUrl = getConfiguredBrokerUrl();
+    let activeBrokerUrl = netMod.getConfiguredBrokerUrl(sec);
     let identityKeyPair = null;
-    let client = null;
-    let isConnected = false;
     let activeRole = 'host'; // 'host' | 'guest'
     let hostController = sec.createHostController({ deviceLabel: getDeviceLabel() });
     let guestController = null;
-    let activeSubscriptions = new Set();
     let pendingAutoPairingCode = null;
     let currentPairingUrl = '';
-    let myLwtRecord = null;
     let partnerLwtVerifier = null;
     let partnerLwtDropped = false;
     let currentPeerIdentity = null;
@@ -166,18 +161,6 @@ document.addEventListener('DOMContentLoaded', () => {
             return `${window.location.origin}${window.location.pathname}`;
         }
         return HOSTED_WEB_URL;
-    }
-
-    function getConfiguredBrokerUrl() {
-        try {
-            const saved = localStorage.getItem(BROKER_STORAGE_KEY);
-            if (saved) {
-                return sec.validateBrokerUrl(saved);
-            }
-        } catch (_err) {
-            // Fall back to default
-        }
-        return DEFAULT_BROKER_URL;
     }
 
     function clearElement(el) {
@@ -439,7 +422,7 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 if (ctrl) {
                     const res = await ctrl.disconnect();
-                    if (res && res.disconnectPacket && isConnected) {
+                    if (res && res.disconnectPacket && isBrokerConnected()) {
                         try { await publishPacket(res.disconnectPacket); } catch (_e) {}
                     }
                 }
@@ -694,7 +677,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showNotification('Sync is paused. Resume sync to send.');
             return;
         }
-        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+        if (!isBrokerConnected() || !partnerConnected || !isSessionPaired()) {
             showNotification('Pair with a device first, then tap Send Shared Item.');
             return;
         }
@@ -714,66 +697,89 @@ document.addEventListener('DOMContentLoaded', () => {
         sharedBanner.classList.add('hidden');
     });
 
-    function subscribeTopic(topic, force = false) {
-        return new Promise((resolve, reject) => {
-            if (!client || !isConnected) {
-                reject(new Error('Not connected to broker'));
-                return;
+    const mqttManager = netMod.createMqttManager({
+        mqttLib: mqtt,
+        sec,
+        clientId: myClientId,
+        onConnecting: (brokerUrl) => {
+            activeBrokerUrl = brokerUrl;
+            brokerUrlInput.value = activeBrokerUrl;
+            updateStatus(`Connecting to ${new URL(activeBrokerUrl).hostname}...`, false);
+        },
+        onConnect: async () => {
+            try {
+                if (activeRole === 'host' && hostController.getPhase() === 'idle') {
+                    await rotateHostPairing('init');
+                } else {
+                    await resubscribeAllTopics();
+                    if (isSessionPaired()) {
+                        if (partnerConnected) {
+                            updatePauseUI();
+                        } else {
+                            updateStatus('Reconnected — checking partner status...', true);
+                        }
+                        startHeartbeat();
+                        if (autoSendEnabled && !syncPaused) {
+                            startClipboardCheck();
+                        }
+                        await sendSessionHeartbeat();
+                        await sendLwtRegistration();
+                    } else if (activeRole === 'host' && hostController.getPhase() === 'waiting') {
+                        updateStatus('Waiting for partner...', true);
+                    } else if (getActiveController().getPhase() === 'awaiting_confirm') {
+                        updateStatus('Verify 6-digit security code...', true);
+                    }
+                }
+                if (pendingAutoPairingCode) {
+                    const code = pendingAutoPairingCode;
+                    pendingAutoPairingCode = null;
+                    await startGuestPairing(code);
+                }
+            } catch (_err) {
+                updateStatus('Error connecting to room', false);
             }
-            if (!force && activeSubscriptions.has(topic)) {
-                resolve();
-                return;
-            }
-            client.subscribe(topic, { qos: 1 }, (err) => {
-                if (err) {
-                    reject(err);
+        },
+        onMessage: async (topic, message) => {
+            try {
+                const raw = typeof message === 'string' ? message : new TextDecoder().decode(message);
+                if (partnerLwtVerifier && topic === partnerLwtVerifier.lwtTopic) {
+                    await partnerLwtVerifier.verifyOfflineEnvelope(raw);
+                    if (isSessionPaired()) {
+                        partnerConnected = false;
+                        partnerLwtDropped = true;
+                        stopClipboardCheck();
+                        updateStatus('Partner connection lost (waiting for reconnect...)', true);
+                        showNotification('Partner connection lost — waiting for reconnect');
+                    }
                     return;
                 }
-                activeSubscriptions.add(topic);
-                resolve();
-            });
-        });
-    }
 
-    async function resubscribeAllTopics() {
-        for (const topic of Array.from(activeSubscriptions)) {
-            await subscribeTopic(topic, true);
-        }
-    }
-
-    function unsubscribeTopic(topic) {
-        if (!topic) return;
-        if (client && client.connected && activeSubscriptions.has(topic)) {
-            client.unsubscribe(topic);
-        }
-        activeSubscriptions.delete(topic);
-    }
-
-    function publishPacket(packet, timeoutMs = PUBLISH_TIMEOUT_MS) {
-        return new Promise((resolve, reject) => {
-            if (!packet || !client || !client.connected) {
-                reject(new Error('Not connected to broker'));
-                return;
+                const ctrl = getActiveController();
+                const result = await ctrl.handleMessage(topic, raw);
+                await handleControlAndSessionEvent(result);
+            } catch (_err) {
+                // Intentionally ignore invalid/spoofed/replayed frames
             }
-            let settled = false;
-            const timer = setTimeout(() => {
-                if (settled) return;
-                settled = true;
-                reject(new Error('Publish timed out waiting for broker acknowledgment'));
-            }, timeoutMs);
+        },
+        onError: () => {
+            updateStatus('Connection Error - Retrying...', false);
+        },
+        onOffline: () => {
+            updateStatus('Offline - Reconnecting...', false);
+            stopHeartbeat();
+            stopClipboardCheck();
+        },
+        onReconnect: () => {
+            updateStatus('Reconnecting...', false);
+        }
+    });
 
-            client.publish(packet.topic, packet.envelopeJson, { qos: 1 }, (err) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                if (err) {
-                    reject(new Error(`Publish failed: ${err.message || 'broker rejected message'}`));
-                    return;
-                }
-                resolve();
-            });
-        });
-    }
+    const isBrokerConnected = () => mqttManager.isBrokerConnected();
+    const subscribeTopic = (topic, force = false) => mqttManager.subscribe(topic, force);
+    const resubscribeAllTopics = () => mqttManager.resubscribeAll();
+    const unsubscribeTopic = (topic) => mqttManager.unsubscribe(topic);
+    const publishPacket = (packet, timeoutMs) => mqttManager.publishPacket(packet, timeoutMs);
+    const connectMqttClient = (brokerUrl) => mqttManager.connect(brokerUrl);
 
     function getActiveController() {
         return activeRole === 'guest' && guestController ? guestController : hostController;
@@ -836,7 +842,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             updateExpiryCountdown();
-            if (hostController.isPairingExpired() && isConnected) {
+            if (hostController.isPairingExpired() && isBrokerConnected()) {
                 await rotateHostPairing('expired');
                 showNotification('Pairing code expired and rotated');
             }
@@ -902,7 +908,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (rotated.oldPairingTopic) unsubscribeTopic(rotated.oldPairingTopic);
         if (rotated.oldSessionTopic) unsubscribeTopic(rotated.oldSessionTopic);
 
-        if (isConnected) {
+        if (isBrokerConnected()) {
             await subscribeTopic(rotated.pairingTopic);
             updateStatus('Waiting for partner...', true);
         }
@@ -932,23 +938,24 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function sendLwtRegistration() {
-        if (!myLwtRecord || !isConnected || !isSessionPaired()) return;
+        const lwtRecord = mqttManager.getMyLwtRecord();
+        if (!lwtRecord || !isBrokerConnected() || !isSessionPaired()) return;
         try {
             const ctrl = getActiveController();
             const lwtPkt = await ctrl.sendSessionMessage({
                 v: sec.PROTOCOL_VERSION,
                 type: 'lwt_register',
-                lwtTopic: myLwtRecord.lwtTopic,
-                lwtSid: myLwtRecord.lwtSid,
-                lwtSenderId: myLwtRecord.lwtSenderId,
-                lwtKeyB64: myLwtRecord.lwtKeyB64
+                lwtTopic: lwtRecord.lwtTopic,
+                lwtSid: lwtRecord.lwtSid,
+                lwtSenderId: lwtRecord.lwtSenderId,
+                lwtKeyB64: lwtRecord.lwtKeyB64
             });
             await publishPacket(lwtPkt);
         } catch (_err) {}
     }
 
     async function sendSessionHeartbeat() {
-        if (!isConnected || !isSessionPaired()) return;
+        if (!isBrokerConnected() || !isSessionPaired()) return;
         const ctrl = getActiveController();
         const pkt = await ctrl.sendSessionMessage({ v: sec.PROTOCOL_VERSION, type: 'heartbeat' });
         await publishPacket(pkt);
@@ -1263,108 +1270,6 @@ document.addEventListener('DOMContentLoaded', () => {
         await rotateHostPairing(reason);
     }
 
-    async function connectMqttClient(brokerUrl) {
-        if (client) {
-            try { client.end(true); } catch (_e) {}
-            client = null;
-        }
-        isConnected = false;
-        activeSubscriptions.clear();
-        activeBrokerUrl = brokerUrl;
-        brokerUrlInput.value = activeBrokerUrl;
-        updateStatus(`Connecting to ${new URL(activeBrokerUrl).hostname}...`, false);
-
-        myLwtRecord = await sec.createLwtRecord();
-        client = mqtt.connect(activeBrokerUrl, {
-            clientId: myClientId,
-            clean: true,
-            timerVariant: 'native',
-            connectTimeout: 10000,
-            reconnectPeriod: 3000,
-            keepalive: 60,
-            will: {
-                topic: myLwtRecord.lwtTopic,
-                payload: myLwtRecord.willEnvelopeJson,
-                qos: 1,
-                retain: false
-            }
-        });
-
-        client.on('connect', async () => {
-            isConnected = true;
-            try {
-                if (activeRole === 'host' && hostController.getPhase() === 'idle') {
-                    await rotateHostPairing('init');
-                } else {
-                    await resubscribeAllTopics();
-                    if (isSessionPaired()) {
-                        if (partnerConnected) {
-                            updatePauseUI();
-                        } else {
-                            updateStatus('Reconnected — checking partner status...', true);
-                        }
-                        startHeartbeat();
-                        if (autoSendEnabled && !syncPaused) {
-                            startClipboardCheck();
-                        }
-                        await sendSessionHeartbeat();
-                        await sendLwtRegistration();
-                    } else if (activeRole === 'host' && hostController.getPhase() === 'waiting') {
-                        updateStatus('Waiting for partner...', true);
-                    } else if (getActiveController().getPhase() === 'awaiting_confirm') {
-                        updateStatus('Verify 6-digit security code...', true);
-                    }
-                }
-                if (pendingAutoPairingCode) {
-                    const code = pendingAutoPairingCode;
-                    pendingAutoPairingCode = null;
-                    await startGuestPairing(code);
-                }
-            } catch (_err) {
-                updateStatus('Error connecting to room', false);
-            }
-        });
-
-        client.on('message', async (topic, message) => {
-            try {
-                const raw = typeof message === 'string' ? message : new TextDecoder().decode(message);
-                if (partnerLwtVerifier && topic === partnerLwtVerifier.lwtTopic) {
-                    await partnerLwtVerifier.verifyOfflineEnvelope(raw);
-                    if (isSessionPaired()) {
-                        partnerConnected = false;
-                        partnerLwtDropped = true;
-                        stopClipboardCheck();
-                        updateStatus('Partner connection lost (waiting for reconnect...)', true);
-                        showNotification('Partner connection lost — waiting for reconnect');
-                    }
-                    return;
-                }
-
-                const ctrl = getActiveController();
-                const result = await ctrl.handleMessage(topic, raw);
-                await handleControlAndSessionEvent(result);
-            } catch (_err) {
-                // Intentionally ignore invalid/spoofed/replayed frames
-            }
-        });
-
-        client.on('error', () => {
-            isConnected = false;
-            updateStatus('Connection Error - Retrying...', false);
-        });
-
-        client.on('offline', () => {
-            isConnected = false;
-            updateStatus('Offline - Reconnecting...', false);
-            stopHeartbeat();
-            stopClipboardCheck();
-        });
-
-        client.on('reconnect', () => {
-            updateStatus('Reconnecting...', false);
-        });
-    }
-
     async function initDesktopControls() {
         if (!desktopApi) return;
         desktopSettingsCard.classList.remove('hidden');
@@ -1446,16 +1351,13 @@ document.addEventListener('DOMContentLoaded', () => {
         setInlineError(brokerError, '');
         let validated;
         try {
-            validated = sec.validateBrokerUrl(brokerUrlInput.value);
+            validated = netMod.saveConfiguredBrokerUrl(sec, brokerUrlInput.value);
         } catch (err) {
             setInlineError(brokerError, err.message);
             showNotification(err.message, 'error');
             brokerUrlInput.focus();
             return;
         }
-        try {
-            localStorage.setItem(BROKER_STORAGE_KEY, validated);
-        } catch (_err) {}
         hostController = sec.createHostController({
             deviceLabel: getDeviceLabel(),
             identityKeyPair
@@ -1466,9 +1368,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     resetBrokerBtn.addEventListener('click', async () => {
         setInlineError(brokerError, '');
-        try {
-            localStorage.removeItem(BROKER_STORAGE_KEY);
-        } catch (_err) {}
+        netMod.clearConfiguredBrokerUrl();
         hostController = sec.createHostController({
             deviceLabel: getDeviceLabel(),
             identityKeyPair
@@ -1520,7 +1420,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        if (!isConnected) {
+        if (!isBrokerConnected()) {
             const msg = 'Not connected to relay yet. Please wait...';
             setInlineError(connectError, msg);
             showNotification(msg, 'warning');
@@ -1674,7 +1574,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             if (ctrl) {
                 const res = await ctrl.disconnect();
-                if (res && res.disconnectPacket && isConnected) {
+                if (res && res.disconnectPacket && isBrokerConnected()) {
                     try { await publishPacket(res.disconnectPacket); } catch (_e) {}
                 }
             }
@@ -1686,7 +1586,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function startHeartbeat() {
         stopHeartbeat();
         heartbeatInterval = setInterval(async () => {
-            if (!isConnected || !isSessionPaired()) return;
+            if (!isBrokerConnected() || !isSessionPaired()) return;
             if (partnerConnected && Date.now() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) {
                 partnerConnected = false;
                 stopClipboardCheck();
@@ -1903,7 +1803,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Electron preload clipboard watcher
     if (desktopApi && desktopApi.onClipboardChanged) {
         desktopApi.onClipboardChanged(async (payload) => {
-            if (!autoSendEnabled || syncPaused || !isConnected || !partnerConnected || !isSessionPaired()) {
+            if (!autoSendEnabled || syncPaused || !isBrokerConnected() || !partnerConnected || !isSessionPaired()) {
                 return;
             }
             if (payload.type === 'image_oversized') {
@@ -1948,7 +1848,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showNotification('Sync is paused. Resume sync to send files.');
             return;
         }
-        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+        if (!isBrokerConnected() || !partnerConnected || !isSessionPaired()) {
             showNotification('Not connected to verified partner');
             return;
         }
@@ -2153,7 +2053,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showNotification('Sync is paused. Resume sync to send.');
             return;
         }
-        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+        if (!isBrokerConnected() || !partnerConnected || !isSessionPaired()) {
             showNotification('Not connected to verified partner');
             return;
         }
@@ -2199,7 +2099,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showNotification('Sync is paused. Resume sync to send.');
             return;
         }
-        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+        if (!isBrokerConnected() || !partnerConnected || !isSessionPaired()) {
             showNotification('Not connected to verified partner');
             return;
         }
@@ -2213,7 +2113,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('copy', () => {
         setTimeout(async () => {
-            if (!desktopApi && autoSendEnabled && !syncPaused && isConnected && partnerConnected && isSessionPaired()) {
+            if (!desktopApi && autoSendEnabled && !syncPaused && isBrokerConnected() && partnerConnected && isSessionPaired()) {
                 await sendCurrentClipboardIfNew();
             }
         }, 100);
@@ -2223,7 +2123,7 @@ document.addEventListener('DOMContentLoaded', () => {
         stopClipboardCheck();
         if (desktopApi || !autoSendEnabled || syncPaused) return;
         clipboardCheckInterval = setInterval(async () => {
-            if (autoSendEnabled && !syncPaused && isConnected && partnerConnected && isSessionPaired()) {
+            if (autoSendEnabled && !syncPaused && isBrokerConnected() && partnerConnected && isSessionPaired()) {
                 await sendCurrentClipboardIfNew();
             }
         }, 1000);
@@ -2266,7 +2166,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.addEventListener('visibilitychange', async () => {
-        if (document.visibilityState === 'visible' && isConnected && isSessionPaired()) {
+        if (document.visibilityState === 'visible' && isBrokerConnected() && isSessionPaired()) {
             try {
                 await sendSessionHeartbeat();
             } catch (_err) {}
@@ -2288,7 +2188,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showNotification('Sync is paused');
             return false;
         }
-        if (!isConnected || !partnerConnected || !isSessionPaired()) {
+        if (!isBrokerConnected() || !partnerConnected || !isSessionPaired()) {
             showNotification('Not connected to verified partner');
             return false;
         }
