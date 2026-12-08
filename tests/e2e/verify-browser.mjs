@@ -24,6 +24,9 @@ try {
             window.__sockets.push(ws);
             const origSend = ws.send.bind(ws);
             ws.send = function (d) {
+                if (window.__dropLargeWs && typeof d !== 'string' && d.byteLength > 100) {
+                    return;
+                }
                 window.__wsSentFrames += 1;
                 return origSend(d);
             };
@@ -324,14 +327,7 @@ try {
         guestSession,
         `
         (async () => {
-            window.__origWsSend = WebSocket.prototype.send;
             window.__dropLargeWs = true;
-            WebSocket.prototype.send = function (data) {
-                if (window.__dropLargeWs && typeof data !== 'string' && data.byteLength > 100) {
-                    return;
-                }
-                return window.__origWsSend.apply(this, arguments);
-            };
             await navigator.clipboard.writeText('timeout-probe-' + Date.now());
             document.getElementById('syncBtn').click();
         })()
@@ -349,11 +345,7 @@ try {
         15000,
         'Publish timeout notification'
     );
-    await evalJs(
-        cdp,
-        guestSession,
-        `window.__dropLargeWs = false; if (window.__origWsSend) WebSocket.prototype.send = window.__origWsSend;`
-    );
+    await evalJs(cdp, guestSession, 'window.__dropLargeWs = false;');
     console.log('PUBLISH TIMEOUT ERROR:', timeoutNotice);
 
     // Pause + Disconnect rotation
